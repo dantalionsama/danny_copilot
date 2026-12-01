@@ -740,17 +740,58 @@ function personaBlock(p) {
 
 // Real triggered lorebook content, taken from a dry run of Lumiverse's own prompt assembly.
 // Cached briefly so previews and sends don't re-run it for the same chat state.
+const entryCache = new Map();
+async function getEntryCached(id, userId) {
+  const ck = `${uk(userId)}|${id}`;
+  const hit = entryCache.get(ck);
+  if (hit && Date.now() - hit.at < 120000) return hit.e;
+  const e = await spindle.world_books.entries.get(String(id), userId);
+  if (entryCache.size > 400) entryCache.clear();
+  entryCache.set(ck, { at: Date.now(), e });
+  return e;
+}
+
+// Triggered lorebook entries for the chat. Uses Lumiverse's own activation, which covers every attached
+// lorebook (character, persona, chat and global). Falls back to a dry run on older versions.
 async function getLore(chatId, userId, sig) {
   const key = `${uk(userId)}|${chatId}|${sig}`;
   const hit = loreCache.get(key);
   if (hit && Date.now() - hit.at < 60000) return hit;
 
-  const result = await spindle.generate.dryRun({ chatId }, userId);
-  const blocks = (result.breakdown || [])
-    .filter((b) => b && b.type === "world_info" && typeof b.content === "string" && b.content.trim())
-    .map((b) => ({ name: String(b.name || "World Info"), content: b.content }));
+  let blocks = [];
+  let stats = null;
+  let sources = null;
+  try {
+    if (!spindle.world_books || typeof spindle.world_books.getActivated !== "function") {
+      throw new Error("getActivated isn't available");
+    }
+    const acts = await spindle.world_books.getActivated(chatId, userId);
+    const list = Array.isArray(acts) ? acts.slice(0, 150) : [];
+    const full = [];
+    for (let i = 0; i < list.length; i += 10) {
+      const part = await Promise.all(list.slice(i, i + 10).map((a) => getEntryCached(a.id, userId).catch(() => null)));
+      full.push(...part);
+    }
+    sources = {};
+    list.forEach((a, i) => {
+      const e = full[i];
+      const content = e && typeof e.content === "string" ? e.content : "";
+      if (!content.trim()) return;
+      const src = a.bookSource || "unknown";
+      sources[src] = (sources[src] || 0) + 1;
+      blocks.push({ name: `World Info: ${a.comment || (e && e.comment) || "Entry"}`, content, source: src });
+    });
+  } catch (e) {
+    spindle.log.warn("[Copilot] getActivated failed, using a dry run instead: " + e.message);
+    sources = null;
+    const result = await spindle.generate.dryRun({ chatId }, userId);
+    blocks = (result.breakdown || [])
+      .filter((b) => b && b.type === "world_info" && typeof b.content === "string" && b.content.trim())
+      .map((b) => ({ name: String(b.name || "World Info"), content: b.content, source: "" }));
+    stats = result.worldInfoStats || null;
+  }
 
-  const entry = { at: Date.now(), blocks, stats: result.worldInfoStats || null };
+  const entry = { at: Date.now(), blocks, stats, sources };
   if (loreCache.size > 20) loreCache.clear();
   loreCache.set(key, entry);
   return entry;
@@ -773,6 +814,7 @@ function planLore(blocks, prefs, budgetTokens) {
     return {
       key,
       name: b.name,
+      source: b.source || "",
       text: b.content,
       sent: b.content,
       tokens: Math.ceil(b.content.length / 4),
@@ -964,7 +1006,12 @@ async function buildContext(userId, settings, opts = {}) {
         loreItems = planLore(lore.blocks, prefs, settings.loreBudget);
 
         const st = lore.stats;
-        if (st) notes.push(`Lorebook: ${st.activatedAfterBudget} of ${st.totalCandidates} entries triggered.`);
+        if (lore.sources) {
+          const parts = Object.entries(lore.sources).map(([k, n]) => `${n} ${k}`);
+          notes.push(`Lorebook: ${loreItems.length} entries triggered${parts.length ? " (" + parts.join(", ") + ")" : ""}.`);
+        } else if (st) {
+          notes.push(`Lorebook: ${st.activatedAfterBudget} of ${st.totalCandidates} entries triggered.`);
+        }
 
         if (!loreItems.length) {
           notes.push("No lorebook entries are triggered right now.");
@@ -1045,6 +1092,7 @@ async function buildContext(userId, settings, opts = {}) {
     state: x.state,
     pinned: x.pinned,
     excluded: x.excluded,
+    source: x.source,
     text: x.text,
   }));
 

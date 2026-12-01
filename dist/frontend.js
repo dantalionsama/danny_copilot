@@ -1396,6 +1396,7 @@ export function setup(ctx) {
         x.state === "off" ? "off" :
         x.state === "trimmed" ? "trimmed" : "~" + fmt(x.tokens);
 
+      row.title = x.source ? "From the " + x.source + " lorebook" : "";
       row.append(cb, pin, el("span", "cp-sec-name", x.key), el("span", "cp-dim", tag));
       row.addEventListener("click", () => {
         if (openIds.has(id)) openIds.delete(id);
