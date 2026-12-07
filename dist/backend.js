@@ -639,6 +639,134 @@ async function getExampleCard(id, userId) {
   return val;
 }
 
+// ---------- lorebooks for General chat ----------
+// General sessions have no roleplay chat to scan, so each session gets its own attached lorebooks.
+// Entries are matched against the recent Copilot conversation, or all included when "every entry" is on.
+const gbooksCache = new Map();
+const gbooksPath = (key, sid) => `copilot_gbooks_${san(key)}_${san(sid)}.json`;
+const bookNames = new Map();
+const entriesCache = new Map();
+
+async function getGBooks(userId, key, sid) {
+  const ck = `${uk(userId)}|${key}|${sid}`;
+  if (gbooksCache.has(ck)) return gbooksCache.get(ck);
+  let raw = {};
+  try {
+    raw = await spindle.userStorage.getJson(gbooksPath(key, sid), { fallback: {}, userId });
+  } catch (e) {
+    spindle.log.warn("[Copilot] load attached lorebooks failed: " + e.message);
+  }
+  const g = { key, sid, ids: strArr(raw && raw.ids, 10, 100), all: !!(raw && raw.all === true) };
+  if (gbooksCache.size > 12) gbooksCache.clear();
+  gbooksCache.set(ck, g);
+  return g;
+}
+
+async function saveGBooks(userId, g) {
+  try {
+    await spindle.userStorage.setJson(gbooksPath(g.key, g.sid), { ids: g.ids, all: g.all }, { userId });
+  } catch (e) {
+    spindle.log.warn("[Copilot] save attached lorebooks failed: " + e.message);
+  }
+}
+
+async function bookNameCached(id, userId) {
+  const ck = `${uk(userId)}|${id}`;
+  const hit = bookNames.get(ck);
+  if (hit && Date.now() - hit.at < 300000) return hit.name;
+  let name = "Lorebook";
+  try {
+    const bk = await spindle.world_books.get(id, userId);
+    if (bk && bk.name) name = String(bk.name);
+  } catch (e) {}
+  if (bookNames.size > 100) bookNames.clear();
+  bookNames.set(ck, { at: Date.now(), name });
+  return name;
+}
+
+async function listEntriesCached(bookId, userId) {
+  const ck = `${uk(userId)}|${bookId}`;
+  const hit = entriesCache.get(ck);
+  if (hit && Date.now() - hit.at < 20000) return hit.entries;
+  const entries = await listEntries(bookId, userId);
+  if (entriesCache.size > 20) entriesCache.clear();
+  entriesCache.set(ck, { at: Date.now(), entries });
+  return entries;
+}
+
+function matchKey(e, k, text) {
+  const s = String(k).trim();
+  if (!s) return false;
+  if (e.use_regex) {
+    try {
+      const m = s.match(/^\/(.+)\/([a-z]*)$/i);
+      const re = m ? new RegExp(m[1], m[2]) : new RegExp(s, e.case_sensitive ? "" : "i");
+      return re.test(text);
+    } catch (err) {
+      return false;
+    }
+  }
+  const hay = e.case_sensitive ? text : text.toLowerCase();
+  const needle = e.case_sensitive ? s : s.toLowerCase();
+  if (e.match_whole_words) {
+    const esc = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^\\p{L}\\p{N}_])${esc}($|[^\\p{L}\\p{N}_])`, "u").test(hay);
+  }
+  return hay.includes(needle);
+}
+
+// A close approximation of Lumiverse's keyword matching (primary keys, secondary keys, regex, whole words).
+function entryMatches(e, text) {
+  if (e.constant) return true;
+  const keys = (Array.isArray(e.key) ? e.key : []).filter((k) => typeof k === "string" && k.trim());
+  if (!keys.length || !keys.some((k) => matchKey(e, k, text))) return false;
+  const sec = (Array.isArray(e.keysecondary) ? e.keysecondary : []).filter((k) => typeof k === "string" && k.trim());
+  if (!e.selective || !sec.length) return true;
+  const n = sec.filter((k) => matchKey(e, k, text)).length;
+  switch (e.selective_logic) {
+    case 1: return n === 0;
+    case 2: return n > 0;
+    case 3: return n < sec.length;
+    default: return n === sec.length;
+  }
+}
+
+async function getGeneralLore(userId, bookIds, scan, all) {
+  const out = [];
+  for (const bid of bookIds.slice(0, 10)) {
+    const bname = await bookNameCached(bid, userId);
+    let entries = [];
+    try {
+      entries = await listEntriesCached(bid, userId);
+    } catch (e) {
+      spindle.log.warn("[Copilot] lorebook entries failed: " + e.message);
+    }
+    for (const e of entries) {
+      if (!e || e.disabled) continue;
+      const content = String(e.content || "");
+      if (!content.trim()) continue;
+      out.push({
+        name: `World Info: ${e.comment || "Entry"}`,
+        content,
+        source: bname,
+        triggered: all || entryMatches(e, scan),
+      });
+      if (out.length >= 400) return out;
+    }
+  }
+  return out;
+}
+
+// Which prefs file holds the exclude/pin choices: the chat, or the General session.
+async function loreScopeId(userId) {
+  const { active, key } = await resolveKey(userId);
+  if (key === "general") {
+    const sx = await getSessions("general", userId);
+    return "gen_" + san(sx.active);
+  }
+  return active ? active.id : null;
+}
+
 // ---------- lorebook books and entries (for proposals) ----------
 function needWB() {
   if (!spindle.world_books) {
@@ -820,12 +948,13 @@ function planLore(blocks, prefs, budgetTokens) {
       tokens: Math.ceil(b.content.length / 4),
       excluded: excluded.has(key),
       pinned: pinned.has(key),
+      active: b.triggered !== false,
       state: "over",
     };
   });
 
   let remaining = budgetTokens * 4;
-  const live = items.filter((x) => !x.excluded);
+  const live = items.filter((x) => !x.excluded && (x.active || x.pinned));
   const order = [...live.filter((x) => x.pinned), ...live.filter((x) => !x.pinned)];
   for (const it of order) {
     if (it.pinned) {
@@ -846,6 +975,7 @@ function planLore(blocks, prefs, budgetTokens) {
     }
   }
   for (const it of items) if (it.excluded) it.state = "off";
+  for (const it of items) if (!it.excluded && !it.active && !it.pinned) it.state = "idle";
   return items;
 }
 
@@ -972,6 +1102,50 @@ async function buildContext(userId, settings, opts = {}) {
     spindle.log.warn("[Copilot] attachments failed: " + e.message);
   }
 
+  // General chat: lorebooks attached to this Copilot session
+  let generalInfo = null;
+  if (!useChat) {
+    try {
+      const gkey = sessionKeyFor(settings, active);
+      const gsx = await getSessions(gkey, userId);
+      const gb = await getGBooks(userId, gkey, gsx.active);
+      const named = [];
+      for (const id of gb.ids) named.push({ id, name: await bookNameCached(id, userId) });
+      generalInfo = { books: named, all: gb.all, off: !settings.includeLore };
+      if (settings.includeLore && gb.ids.length) {
+        const hist = await loadHistory(sessPath(gkey, gsx.active), userId);
+        const scan = [...hist.slice(-6).map((m) => m.content), opts.text || ""].join("\n");
+        const gl = await getGeneralLore(userId, gb.ids, scan, gb.all);
+        const prefs = await getLorePrefs("gen_" + san(gsx.active), userId);
+        loreItems = planLore(gl, prefs, settings.loreBudget);
+        const inc = loreItems.filter((x) => x.state === "in" || x.state === "trimmed");
+        inc.forEach((x, i) => {
+          sections.push({
+            id: `lore${i}`,
+            label: `Lorebook: ${x.key}`,
+            text: `<lorebook name="${x.name}">\n${x.sent}\n</lorebook>`,
+          });
+        });
+        const idle = loreItems.filter((x) => x.state === "idle").length;
+        const over = loreItems.filter((x) => x.state === "over").length;
+        const off = loreItems.filter((x) => x.state === "off").length;
+        const extra = [];
+        if (idle) extra.push(`${idle} not triggered`);
+        if (off) extra.push(`${off} turned off`);
+        if (over) extra.push(`${over} over the ~${settings.loreBudget} token budget`);
+        notes.push(
+          `Lorebook: ${inc.length} of ${loreItems.length} entries included` +
+            (extra.length ? ` (${extra.join(", ")})` : "") + ".",
+        );
+      } else if (settings.includeLore) {
+        notes.push("No lorebook attached to this chat yet.");
+      }
+    } catch (e) {
+      spindle.log.warn("[Copilot] general lorebook failed: " + e.message);
+      notes.push("Lorebook unavailable: " + e.message);
+    }
+  }
+
   if (useChat) {
     if (settings.includeCard && active.character_id) {
       try {
@@ -1096,17 +1270,17 @@ async function buildContext(userId, settings, opts = {}) {
     text: x.text,
   }));
 
-  return { sections, notes, useChat, lore, msgs: msgsInfo, images, imgTokens: imgTokensTotal, cardActive };
+  return { sections, notes, useChat, lore, msgs: msgsInfo, images, imgTokens: imgTokensTotal, cardActive, general: generalInfo };
 }
 
 async function sendPreview(userId) {
   const settings = await getSettings(userId);
   const limit = limitCache[uk(userId)] || 60;
-  const { sections, notes, useChat, lore, msgs, imgTokens } = await buildContext(userId, settings, {
+  const { sections, notes, useChat, lore, msgs, imgTokens, general } = await buildContext(userId, settings, {
     withMessages: true,
     limit,
   });
-  spindle.sendToFrontend({ type: "context_preview", sections, notes, useChat, lore, msgs, imgTokens }, userId);
+  spindle.sendToFrontend({ type: "context_preview", sections, notes, useChat, lore, msgs, imgTokens, general }, userId);
 }
 
 spindle.log.info("[Copilot] backend started");
@@ -1260,9 +1434,9 @@ spindle.onFrontendMessage(async (payload, userId) => {
     case "lore_set": {
       try {
         const key = String(payload.key || "");
-        const active = await spindle.chats.getActive(userId);
-        if (!key || !active) break;
-        const prefs = await getLorePrefs(active.id, userId);
+        const scope = await loreScopeId(userId);
+        if (!key || !scope) break;
+        const prefs = await getLorePrefs(scope, userId);
         const toggle = (arr, on) => {
           const s = new Set(arr);
           if (on) s.add(key);
@@ -1272,7 +1446,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const next = { excluded: prefs.excluded, pinned: prefs.pinned };
         if (typeof payload.excluded === "boolean") next.excluded = toggle(prefs.excluded, payload.excluded);
         if (typeof payload.pinned === "boolean") next.pinned = toggle(prefs.pinned, payload.pinned);
-        await saveLorePrefs(active.id, userId, next);
+        await saveLorePrefs(scope, userId, next);
         await sendPreview(userId);
       } catch (e) {
         spindle.log.warn("[Copilot] lore_set failed: " + e.message);
@@ -1282,16 +1456,16 @@ spindle.onFrontendMessage(async (payload, userId) => {
 
     case "lore_bulk": {
       try {
-        const active = await spindle.chats.getActive(userId);
-        if (!active) break;
-        const prefs = await getLorePrefs(active.id, userId);
+        const scope = await loreScopeId(userId);
+        if (!scope) break;
+        const prefs = await getLorePrefs(scope, userId);
         let excluded = [];
         if (payload.action === "none") {
           const settings = await getSettings(userId);
           const { lore } = await buildContext(userId, settings);
           excluded = [...new Set([...prefs.excluded, ...lore.map((x) => x.key)])].slice(0, 500);
         }
-        await saveLorePrefs(active.id, userId, { excluded, pinned: prefs.pinned });
+        await saveLorePrefs(scope, userId, { excluded, pinned: prefs.pinned });
         await sendPreview(userId);
       } catch (e) {
         spindle.log.warn("[Copilot] lore_bulk failed: " + e.message);
@@ -1735,6 +1909,42 @@ spindle.onFrontendMessage(async (payload, userId) => {
       break;
     }
 
+    case "book_list": {
+      const rid = payload.rid;
+      try {
+        const books = await listAllBooks(userId);
+        books.sort((x, y) => x.name.localeCompare(y.name));
+        spindle.sendToFrontend({ type: "book_list", rid, ok: true, books }, userId);
+      } catch (e) {
+        spindle.sendToFrontend({ type: "book_list", rid, ok: false, error: e.message }, userId);
+      }
+      break;
+    }
+
+    case "gbook_attach":
+    case "gbook_detach":
+    case "gbook_all": {
+      try {
+        const { key } = await resolveKey(userId);
+        if (key !== "general") break;
+        const sx = await getSessions("general", userId);
+        const g = await getGBooks(userId, "general", sx.active);
+        const id = String(payload.id || "");
+        if (payload.type === "gbook_attach") {
+          if (id && !g.ids.includes(id) && g.ids.length < 10) g.ids = [...g.ids, id];
+        } else if (payload.type === "gbook_detach") {
+          g.ids = g.ids.filter((x) => x !== id);
+        } else {
+          g.all = payload.on === true;
+        }
+        await saveGBooks(userId, g);
+        await sendPreview(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] attached lorebook update failed: " + e.message);
+      }
+      break;
+    }
+
     case "save_settings": {
       const s = cleanSettings(payload.settings);
       cache[uk(userId)] = s;
@@ -1779,7 +1989,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const llmText = cardForce
           ? `${text}\n\n(Write the card now: one short reply, then the complete card_draft block in the exact format from the card maker instructions.)`
           : text;
-        const { sections, images, cardActive } = await buildContext(userId, settings, { forSend: true, cardIntent });
+        const { sections, images, cardActive } = await buildContext(userId, settings, { forSend: true, cardIntent, text });
 
         const fullHistory = cleanHistory(payload.history);
         const past = fullHistory

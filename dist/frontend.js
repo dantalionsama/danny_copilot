@@ -508,6 +508,9 @@ export function setup(ctx) {
   let ctxUseChat = false;
   let ctxNotes = [];
   let ctxLore = [];
+  let ctxGeneral = null;
+  let bookChoices = [];
+  let bookChoicesAt = 0;
   let ctxOpen = false;
   let ctxMsgs = null;
   let msgLimit = 60;
@@ -1356,6 +1359,77 @@ export function setup(ctx) {
     return sec;
   }
 
+  async function loadBookChoices(force) {
+    if (!force && bookChoices.length && Date.now() - bookChoicesAt < 60000) return;
+    const r = await rpc({ type: "book_list" });
+    if (r && r.ok) {
+      bookChoices = r.books || [];
+      bookChoicesAt = Date.now();
+      if (ctxOpen && ctxGeneral) renderContextView();
+    }
+  }
+
+  // General chat has no roleplay chat, so lorebooks are attached to the Copilot session instead
+  function generalLoreEl() {
+    const g = ctxGeneral;
+    const box = el("div", "cp-lore");
+    const head = el("div", "cp-lore-head");
+    head.appendChild(el("span", "cp-sec-name", "Lorebooks for this chat"));
+    box.appendChild(head);
+
+    if (g.off) {
+      const n = el("div", "cp-dim", "Turn on “Include triggered lorebook entries” in ⚙ so Danny can read them.");
+      n.style.whiteSpace = "normal";
+      box.appendChild(n);
+    }
+
+    if (g.books.length) {
+      const chips = el("div", "cp-chips");
+      for (const b of g.books) {
+        const chip = el("div", "cp-chip");
+        chip.appendChild(el("span", "cp-chip-name", b.name));
+        chip.appendChild(actBtn(ICONS.x, "Detach", () => ctx.sendToBackend({ type: "gbook_detach", id: b.id })));
+        chips.appendChild(chip);
+      }
+      box.appendChild(chips);
+    }
+
+    const sel = el("select", "cp-sel");
+    sel.style.width = "100%";
+    const first = el("option", "", bookChoices.length ? "Attach a lorebook…" : "Loading lorebooks…");
+    first.value = "";
+    sel.appendChild(first);
+    for (const b of bookChoices) {
+      if (g.books.some((x) => x.id === b.id)) continue;
+      const o = el("option", "", b.name);
+      o.value = b.id;
+      sel.appendChild(o);
+    }
+    sel.addEventListener("change", () => {
+      if (sel.value) ctx.sendToBackend({ type: "gbook_attach", id: sel.value });
+    });
+    box.appendChild(sel);
+
+    const lab = el("label", "cp-check");
+    const cb = el("input");
+    cb.type = "checkbox";
+    cb.checked = !!g.all;
+    cb.addEventListener("change", () => ctx.sendToBackend({ type: "gbook_all", on: cb.checked }));
+    lab.append(cb, el("span", "", "Include every entry (ignore keywords)"));
+    box.appendChild(lab);
+
+    const hint = el(
+      "div",
+      "cp-dim",
+      g.books.length
+        ? "Entries are read when their keywords appear in this conversation. Tick, untick or pin entries below."
+        : "Attach a lorebook, then choose which of its entries Danny can read.",
+    );
+    hint.style.whiteSpace = "normal";
+    box.appendChild(hint);
+    return box;
+  }
+
   function loreGroupEl() {
     const box = el("div", "cp-lore");
     const head = el("div", "cp-lore-head");
@@ -1374,7 +1448,7 @@ export function setup(ctx) {
     for (const x of ctxLore) {
       const id = "lk:" + x.key;
       const item = el("div");
-      const row = el("div", "cp-lrow" + (x.state === "over" || x.state === "off" ? " dim" : ""));
+      const row = el("div", "cp-lrow" + (x.state === "over" || x.state === "off" || x.state === "idle" ? " dim" : ""));
 
       const cb = el("input");
       cb.type = "checkbox";
@@ -1385,7 +1459,7 @@ export function setup(ctx) {
 
       const pin = el("button", "cp-act" + (x.pinned ? " pinned" : ""));
       pin.innerHTML = svg(ICONS.pin, 14);
-      pin.title = x.pinned ? "Unpin" : "Pin: always fits in the budget";
+      pin.title = x.pinned ? "Unpin" : "Pin: always include this entry, even without a keyword match";
       pin.addEventListener("click", (e) => {
         e.stopPropagation();
         ctx.sendToBackend({ type: "lore_set", key: x.key, pinned: !x.pinned });
@@ -1393,6 +1467,7 @@ export function setup(ctx) {
 
       const tag =
         x.state === "over" ? "over budget" :
+        x.state === "idle" ? "not triggered" :
         x.state === "off" ? "off" :
         x.state === "trimmed" ? "trimmed" : "~" + fmt(x.tokens);
 
@@ -1525,6 +1600,7 @@ export function setup(ctx) {
     }
 
     for (const it of items) ctxView.appendChild(secEl(it, total));
+    if (ctxGeneral) ctxView.appendChild(generalLoreEl());
     if (ctxLore.length) ctxView.appendChild(loreGroupEl());
     if (ctxMsgs) ctxView.appendChild(pickGroupEl());
     if (convo.length) {
@@ -2442,6 +2518,8 @@ export function setup(ctx) {
         ctxUseChat = !!p.useChat;
         ctxNotes = Array.isArray(p.notes) ? p.notes : [];
         ctxLore = Array.isArray(p.lore) ? p.lore : [];
+        ctxGeneral = p.general || null;
+        if (ctxGeneral) loadBookChoices(false);
         ctxMsgs = p.msgs || null;
         ctxImgTokens = Number(p.imgTokens) || 0;
         updateReadout();
@@ -2456,7 +2534,8 @@ export function setup(ctx) {
       case "chat_undone":
       case "card_created":
       case "card_undone":
-      case "card_list": {
+      case "card_list":
+      case "book_list": {
         const cb = pendingCbs.get(p.rid);
         if (cb) {
           pendingCbs.delete(p.rid);
