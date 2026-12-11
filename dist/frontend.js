@@ -1,6 +1,7 @@
 const svg = (inner, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 
+const VERSION = "1.3.0";
 const ICONS = {
   tab: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sliders: '<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>',
@@ -23,6 +24,7 @@ const ICONS = {
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   forward: '<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/>',
   idcard: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M6 17c.5-1.6 1.7-2.5 3-2.5s2.5.9 3 2.5"/><line x1="15" y1="9" x2="18" y2="9"/><line x1="15" y1="13" x2="18" y2="13"/>',  chevron: '<polyline points="6 9 12 15 18 9"/>',
+  arrowdown: '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
 };
 
 const STYLES = `
@@ -88,6 +90,7 @@ const STYLES = `
   .cp-line { justify-content:space-between; cursor:default; }
   .cp-line .cp-sel { width:180px !important; }
   .cp-line .cp-num { width:90px !important; }
+  .cp-adv { padding-bottom:14px; border-bottom:1px solid var(--cp-border); }
   .cp-adv > summary { cursor:pointer; font-size:13px; font-weight:600; margin-bottom:8px; }
   .cp-adv textarea { width:100%; margin-bottom:8px; }
   .cp-check { display:flex; gap:8px; align-items:center; cursor:pointer; }
@@ -118,6 +121,48 @@ const STYLES = `
   .cp-act:hover { background:var(--cp-fill-hover); }
   .cp-edit { width:100%; min-height:80px; resize:vertical; padding:8px 10px; line-height:1.4;
     background:var(--cp-surface); border:1px solid var(--cp-border); border-radius:var(--cp-radius); }
+
+  .cp-root { --cp-fs:13px; }
+  .cp-root.cp-full { --cp-fs:14px; }
+  .cp-root[data-fs="small"] { --cp-fs:12px; }
+  .cp-root.cp-full[data-fs="small"] { --cp-fs:13px; }
+  .cp-root[data-fs="large"] { --cp-fs:15px; }
+  .cp-root.cp-full[data-fs="large"] { --cp-fs:16px; }
+  .cp-log, .cp-input { font-size:var(--cp-fs); }
+  .cp-md code { font-size:0.92em; }
+
+  .cp-tobottom { position:absolute; right:14px; top:-46px; width:34px; height:34px; display:none; place-items:center;
+    padding:0; cursor:pointer; border-radius:50%; color:inherit; background:var(--cp-surface);
+    border:1px solid var(--cp-border); box-shadow:0 4px 14px rgba(0,0,0,0.3); }
+  .cp-tobottom.show { display:grid; }
+  .cp-tobottom:hover { border-color:var(--cp-primary); }
+  .cp-full .cp-bottom { position:relative; }
+
+  .cp-budget { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border:1px solid var(--cp-border);
+    border-radius:var(--cp-radius); }
+  .cp-budget-top { display:flex; align-items:baseline; gap:8px; }
+  .cp-budget-num { font-size:20px; font-weight:700; }
+  .cp-bar { display:flex; height:8px; border-radius:4px; overflow:hidden; background:var(--cp-fill-hover); }
+  .cp-bar.over { outline:1px solid var(--lumiverse-danger, #e5484d); }
+  .cp-bar > span { display:block; height:100%; min-width:2px; }
+  .cp-legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11px; color:var(--cp-muted); }
+  .cp-legend i { display:inline-block; width:8px; height:8px; margin-right:5px; border-radius:2px; vertical-align:baseline; }
+  .cp-warn { padding:6px 10px; font-size:12px; line-height:1.4; border-radius:var(--cp-radius);
+    background:color-mix(in srgb, var(--lumiverse-warning, #e5a13d) 16%, transparent);
+    border:1px solid color-mix(in srgb, var(--lumiverse-warning, #e5a13d) 45%, transparent); }
+  .cp-notes > summary { cursor:pointer; font-size:11px; color:var(--cp-muted); }
+  .cp-notes > div { font-size:11px; line-height:1.5; color:var(--cp-muted); padding:4px 0 0 12px; }
+
+  .cp-vbase { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px;
+    border:1px solid var(--cp-border); border-radius:var(--cp-radius); background:var(--cp-fill-hover); }
+  .cp-empty select { max-width:100%; }
+
+  .cp-full .cp-o1 { order:1; } .cp-full .cp-o2 { order:2; } .cp-full .cp-o3 { order:3; } .cp-full .cp-o4 { order:4; }
+  .cp-full .cp-o5 { order:5; } .cp-full .cp-o6 { order:6; } .cp-full .cp-o7 { order:7; } .cp-full .cp-o8 { order:8; }
+  .cp-full > .cp-top { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; }
+  .cp-full .cp-top > .cp-row { display:contents; }
+  .cp-full .cp-sess { flex:0 1 200px !important; min-width:0; }
+  .cp-full .cp-conn { flex:0 1 160px !important; min-width:0; }
 
   .cp-edit.big { min-height:160px; max-height:60vh; }
   .cp-full .cp-edit.big { min-height:220px; }
@@ -218,13 +263,13 @@ const STYLES = `
   /* ----- fullscreen ----- */
   .cp-root.cp-full { position:fixed; inset:0; z-index:2147483000; width:auto; height:auto; padding:0; gap:0;
     background:var(--lumiverse-bg, #0d0d11); overflow:hidden; font-size:14px; }
-  .cp-full .cp-top, .cp-full .cp-bottom { position:static; margin:0; background:none;
+  .cp-full .cp-top, .cp-full .cp-bottom { position:relative; top:auto; bottom:auto; margin:0; background:none;
     -webkit-backdrop-filter:none; backdrop-filter:none;
     border:none; border-radius:0; box-shadow:none; }
   .cp-full > .cp-top, .cp-full > .cp-chatline, .cp-full > .cp-log, .cp-full > .cp-bottom {
     box-sizing:border-box; width:100%; max-width:880px; padding-left:28px; padding-right:28px; }
   .cp-full .cp-push { margin-left:auto; }
-  .cp-full .cp-toprow .cp-ctx { flex:0 1 260px; }
+  .cp-full .cp-toprow .cp-ctx { flex:0 1 190px; }
   .cp-full > .cp-chatline { padding-top:4px; padding-bottom:8px; }
   .cp-full .cp-log { gap:16px; padding-top:8px; padding-bottom:20px; }
   .cp-full .cp-msg { padding:12px 16px; line-height:1.65; }
@@ -249,9 +294,7 @@ const STYLES = `
     grid-template-rows:auto auto minmax(0,1fr) auto; }
   .cp-root.cp-full.wide.showl { --lw:minmax(330px,400px); }
   .cp-root.cp-full.wide.showr { --rw:minmax(350px,440px); }
-  .cp-full.wide > .cp-top { grid-column:2; grid-row:1; justify-self:center; padding-top:22px;
-    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px 10px; }
-  .cp-full.wide > .cp-top > .cp-toprow { grid-column:1 / -1; }
+  .cp-full.wide > .cp-top { grid-column:2; grid-row:1; justify-self:center; padding-top:22px; }
   .cp-full.wide > .cp-chatline { grid-column:2; grid-row:2; justify-self:center; }
   .cp-full.wide > .cp-log { grid-column:2; grid-row:3; justify-self:center; }
   .cp-full.wide > .cp-bottom { grid-column:2; grid-row:4; justify-self:center; padding-bottom:24px; }
@@ -567,6 +610,8 @@ export function setup(ctx) {
   let contIdx = -1;
   let contBase = "";
   let draft = null;
+  let variantOpen = false;
+  let variantPick = "";
   let draftOpen = false;
   let draftConfirm = false;
   let draftMsg = "";
@@ -593,7 +638,10 @@ export function setup(ctx) {
     cardNotes: "",
     cardExamples: { oc: "", ip: "", rpg: "" },
     systemPrompt: "",
+    fontSize: "medium",
+    ctxWindow: 0,
   };
+  const BASE_SETTINGS = JSON.parse(JSON.stringify(settings));
 
   const removeStyle = ctx.dom.addStyle(STYLES);
 
@@ -649,6 +697,11 @@ export function setup(ctx) {
   const fullBtn = iconBtn(ICONS.maximize, "Fullscreen");
   topRow.append(modeSelect, ctxWrap, ctxNum, settingsBtn, fullBtn);
   topRow.classList.add("cp-toprow");
+  modeSelect.classList.add("cp-o1");
+  ctxWrap.classList.add("cp-o5");
+  ctxNum.classList.add("cp-o6");
+  settingsBtn.classList.add("cp-o7");
+  fullBtn.classList.add("cp-o8");
   settingsBtn.classList.add("cp-push");
 
   // row 2: connection
@@ -658,6 +711,8 @@ export function setup(ctx) {
   const connSelect = el("select", "cp-sel");
   connSelect.style.flex = "1";
   connSelect.title = "Connection used for Copilot";
+  connIco.classList.add("cp-o4");
+  connSelect.classList.add("cp-o4", "cp-conn");
   connRow.append(connIco, connSelect);
 
   // row 3: sessions
@@ -674,6 +729,9 @@ export function setup(ctx) {
   const shareBtn = iconBtn(ICONS.link, "Copy this session to \u201cThis character\u201d so every chat with this character can use it");
   shareBtn.style.display = "none";
   shareBtn.addEventListener("click", () => ctx.sendToBackend({ type: "session_share", sid: sessions.active }));
+  sessSelect.classList.add("cp-o2", "cp-sess");
+  renameInput.classList.add("cp-o2");
+  for (const b of [newBtn, renBtn, shareBtn, delBtn]) b.classList.add("cp-o3");
   sessRow.append(sessSelect, renameInput, newBtn, renBtn, shareBtn, delBtn);
 
   // settings panel
@@ -749,7 +807,27 @@ export function setup(ctx) {
   const promptTa = el("textarea");
   const resetBtn = el("button", "cp-btn", "Reset prompt");
   resetBtn.style.alignSelf = "flex-start";
-  for (const r of [budgetRow, lenRow, tplRow, exRow, voiceRow]) r.classList.add("cp-line");
+  const windowRow = el("label", "cp-check");
+  const windowNum = el("input", "cp-num");
+  windowNum.type = "number";
+  windowNum.min = "0";
+  windowNum.max = "2000000";
+  windowNum.step = "1000";
+  windowNum.placeholder = "off";
+  windowRow.title = "Optional. Your model's context size, so the Context bar can show how full it is. 0 turns it off.";
+  windowRow.append(el("span", "", "Model context window (tokens)"), windowNum);
+  const fontRow = el("label", "cp-check");
+  const fontSelect = el("select", "cp-sel");
+  for (const [v, t] of [["small", "Small"], ["medium", "Medium"], ["large", "Large"]]) {
+    const o = el("option", "", t);
+    o.value = v;
+    fontSelect.appendChild(o);
+  }
+  fontRow.append(el("span", "", "Chat font size"), fontSelect);
+  const resetAll = el("button", "cp-btn", "Reset all settings");
+  resetAll.style.alignSelf = "flex-start";
+  resetAll.title = "Puts every setting back to its default. Your connection and mode stay as they are.";
+  for (const r of [budgetRow, windowRow, lenRow, tplRow, exRow, voiceRow, fontRow]) r.classList.add("cp-line");
   const group = (title, ...rows) => {
     const g = el("div", "cp-grp");
     g.appendChild(el("div", "cp-grp-title", title));
@@ -759,11 +837,21 @@ export function setup(ctx) {
   const promptDet = el("details", "cp-adv");
   promptDet.append(el("summary", "", "System prompt (advanced)"), promptTa, resetBtn);
   setPanel.append(
-    group("Context sent to Danny", cardRow, personaRow, loreRow, budgetRow),
+    group("Context sent to Danny", cardRow, personaRow, loreRow, budgetRow, windowRow),
     group("Replies & voice", lenRow, voiceRow, voiceTa, voiceReset),
     group("Proposals", propRow, editRow),
     group("Card maker", mkRow, tplRow, exRow, notesLabel, notesTa),
+    group("Appearance", fontRow),
     promptDet,
+    group(
+      "About",
+      el("div", "cp-dim", "Danny Copilot v" + VERSION),
+      Object.assign(
+        el("div", "cp-dim", "Shortcuts (while Copilot is focused): Alt+F fullscreen · Alt+X context · Alt+D card draft · Alt+, settings · Alt+B jump to latest"),
+        { style: "white-space:normal;line-height:1.5;" },
+      ),
+      resetAll,
+    ),
   );
 
   // settings popup (lives on body so it works in the sidebar and fullscreen)
@@ -925,7 +1013,10 @@ export function setup(ctx) {
   const topGroup = el("div", "cp-top");
   topGroup.append(topRow, connRow, sessRow);
   const bottomGroup = el("div", "cp-bottom");
-  bottomGroup.append(foot, chipBar, inputBar);
+  const toBottom = el("button", "cp-tobottom");
+  toBottom.innerHTML = svg(ICONS.arrowdown, 16);
+  toBottom.title = "Jump to latest (Alt+B)";
+  bottomGroup.append(foot, chipBar, inputBar, toBottom);
   chatLine.classList.add("cp-chatline");
   const side = el("div", "cp-side");
   const sideL = el("div", "cp-side cp-sideL");
@@ -973,9 +1064,14 @@ export function setup(ctx) {
     if (busy) return;
     if (draftOpen && !(full && fullBoth)) setDraftOpen(false);
     if (ctxOpen && !(full && fullBoth)) setCtxOpen(false);
-    const text = draftHasContent()
-      ? "Make the card again from everything we've discussed, updating the draft."
-      : "Make a card from everything we've discussed.";
+    const vb = draft && draft.base;
+    const text = vb
+      ? draftHasContent()
+        ? `Redo the variant of "${vb.name}" from what we've discussed, updating the draft.`
+        : `Make the variant of "${vb.name}" now, using the base card and what I've asked for.`
+      : draftHasContent()
+        ? "Make the card again from everything we've discussed, updating the draft."
+        : "Make a card from everything we've discussed.";
     if (history.length === 0) autoNameSession(text);
     const prior = history.slice();
     history.push({ role: "user", content: text });
@@ -1039,17 +1135,67 @@ export function setup(ctx) {
     head.append(el("span", "cp-sec-name", "Card draft"), tpl);
     draftView.appendChild(head);
 
+    if (draft && draft.base) {
+      const vb = el("div", "cp-vbase");
+      const rm = el("button", "cp-btn", "Remove");
+      rm.style.cssText = "height:24px;padding:0 8px;font-size:11px;";
+      rm.title = "Stop using this card as the base (keeps your draft)";
+      rm.addEventListener("click", () => ctx.sendToBackend({ type: "draft_variant", id: "" }));
+      vb.append(el("span", "cp-sec-name", "Variant of " + draft.base.name), rm);
+      draftView.appendChild(vb);
+    }
+
     if (!draftHasContent()) {
       const empty = el("div", "cp-empty");
       const ico = el("span", "cp-ico");
       ico.innerHTML = svg(ICONS.idcard, 30);
-      const make = textBtn("Draft a card from this chat", true, requestCardDraft);
+      const isVar = !!(draft && draft.base);
+      const make = textBtn(isVar ? "Draft the variant" : "Draft a card from this chat", true, requestCardDraft);
       empty.append(
         ico,
         el("div", "cp-empty-title", "No draft yet"),
-        el("div", "cp-empty-hint", "Chat about your character, then draft a card. Danny's draft shows up here so you can edit it before creating the card."),
+        el(
+          "div",
+          "cp-empty-hint",
+          isVar
+            ? "Tell Danny what to change (like \u201cAU where he's a vampire\u201d), then draft. Everything else stays as in the base card."
+            : "Chat about your character, then draft a card. Danny's draft shows up here so you can edit it before creating the card.",
+        ),
         make,
       );
+      if (!isVar) {
+        empty.appendChild(
+          textBtn(variantOpen ? "Cancel" : "Make a variant of a card\u2026", false, () => {
+            variantOpen = !variantOpen;
+            renderDraftView();
+            if (variantOpen) loadCardChoices(false).then(() => { if (variantOpen) renderDraftView(); });
+          }),
+        );
+        if (variantOpen) {
+          const sel = el("select", "cp-sel");
+          const ph = el("option", "", cardChoices.length ? "Pick a card\u2026" : "Loading cards\u2026");
+          ph.value = "";
+          sel.appendChild(ph);
+          for (const c of cardChoices) {
+            const o = el("option", "", c.name);
+            o.value = c.id;
+            sel.appendChild(o);
+          }
+          sel.value = variantPick;
+          const go = textBtn("Start variant", true, () => {
+            if (!variantPick) return;
+            ctx.sendToBackend({ type: "draft_variant", id: variantPick });
+            variantOpen = false;
+            variantPick = "";
+          });
+          go.disabled = !variantPick;
+          sel.addEventListener("change", () => {
+            variantPick = sel.value;
+            go.disabled = !variantPick;
+          });
+          empty.append(sel, go);
+        }
+      }
       draftView.appendChild(empty);
       return;
     }
@@ -1144,6 +1290,11 @@ export function setup(ctx) {
             renderDraftView();
             loadCardChoices(true);
           }),
+        );
+      }
+      if (created) {
+        area.appendChild(
+          textBtn("Make a variant", false, () => ctx.sendToBackend({ type: "draft_variant", id: created.id })),
         );
       }
       area.appendChild(textBtn("Clear draft", false, () => { draftConfirm = "clear"; renderDraftView(); }));
@@ -1252,6 +1403,20 @@ export function setup(ctx) {
 
   fullBtn.addEventListener("click", () => setFull(!full));
   const onKey = (e) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (full || root.contains(document.activeElement))) {
+      const act = {
+        KeyF: () => setFull(!full),
+        KeyX: () => ctxBtn.click(),
+        KeyD: () => { if (!cardBtn.disabled && cardBtn.style.display !== "none") cardBtn.click(); },
+        Comma: () => setSettingsOpen(!setModal.classList.contains("open")),
+        KeyB: () => scrollToBottom(),
+      }[e.code];
+      if (act) {
+        e.preventDefault();
+        act();
+        return;
+      }
+    }
     if (e.key !== "Escape") return;
     if (setModal.classList.contains("open")) {
       setSettingsOpen(false);
@@ -1281,6 +1446,30 @@ export function setup(ctx) {
       p = p.parentElement;
     }
   }
+
+  function getScroller() {
+    if (log.scrollHeight > log.clientHeight + 1) return log;
+    let p = root.parentElement;
+    while (p && p !== document.body && p !== document.documentElement) {
+      const oy = getComputedStyle(p).overflowY;
+      if ((oy === "auto" || oy === "scroll") && p.scrollHeight > p.clientHeight + 1) return p;
+      p = p.parentElement;
+    }
+    return document.scrollingElement || log;
+  }
+  function updateToBottom() {
+    const sc = getScroller();
+    toBottom.classList.toggle("show", sc.scrollHeight - sc.scrollTop - sc.clientHeight > 240);
+  }
+  const onAnyScroll = (e) => {
+    const t = e.target;
+    if (t === log || t === document || (t && t.contains && t.contains(root))) updateToBottom();
+  };
+  document.addEventListener("scroll", onAnyScroll, true);
+  toBottom.addEventListener("click", () => {
+    scrollToBottom();
+    toBottom.classList.remove("show");
+  });
 
   function scrollSoon() {
     requestAnimationFrame(() => {
@@ -1675,16 +1864,67 @@ export function setup(ctx) {
     const convo = history.slice(-40);
     const total = totalTokens();
 
-    ctxView.appendChild(
-      el("div", "cp-dim", `Sent with your next message · ~${fmt(total)} tokens (rough estimate)`),
-    );
-    if (!ctxUseChat) {
-      ctxView.appendChild(el("div", "cp-dim", "General mode: no chat context is included."));
-    }
-    for (const n of ctxNotes) {
-      const d = el("div", "cp-dim", n);
-      d.style.whiteSpace = "normal";
-      ctxView.appendChild(d);
+    {
+      const winTok = settings.ctxWindow || 0;
+      const defTok = items.reduce((a, it) => a + est(it.text), 0);
+      const loreTok = ctxSections.filter(isLore).reduce((a, x) => a + est(x.text), 0);
+      const msgTok = ctxSections.filter((x) => x.id === "chat").reduce((a, x) => a + est(x.text), 0);
+      const convoTok = est(convoText());
+      const otherTok = Math.max(0, total - defTok - loreTok - msgTok - convoTok);
+      const scale = Math.max(winTok, total) || 1;
+
+      const box = el("div", "cp-budget");
+      box.title = "Rough estimate of what gets sent with your next message";
+      const topLine = el("div", "cp-budget-top");
+      topLine.append(
+        el("span", "cp-budget-num", "~" + fmt(total)),
+        el(
+          "span",
+          "cp-dim",
+          winTok ? `of ${fmt(winTok)} · ${Math.round((total / winTok) * 100)}% used` : "tokens with your next message",
+        ),
+      );
+      const bar = el("div", "cp-bar" + (winTok && total > winTok ? " over" : ""));
+      const segs = [
+        ["Defaults", defTok, 1],
+        ["Lorebook", loreTok, 0.7],
+        ["Messages", msgTok, 0.45],
+        ["Conversation", convoTok, 0.25],
+        ["Other", otherTok, 0.12],
+      ].filter((x) => x[1] > 0);
+      const legend = el("div", "cp-legend");
+      for (const [name, tok, op] of segs) {
+        const col = `color-mix(in srgb, var(--cp-primary) ${Math.round(op * 100)}%, transparent)`;
+        const seg = el("span");
+        seg.style.width = (tok / scale) * 100 + "%";
+        seg.style.background = col;
+        seg.title = `${name} ~${fmt(tok)}`;
+        bar.appendChild(seg);
+        const lg = el("span");
+        const dot = el("i");
+        dot.style.background = col;
+        lg.append(dot, document.createTextNode(`${name} ${fmt(tok)}`));
+        legend.appendChild(lg);
+      }
+      box.append(topLine, bar, legend);
+      ctxView.appendChild(box);
+
+      const warns = [];
+      const infos = [];
+      if (!ctxUseChat) infos.push("General mode: no chat context is included.");
+      for (const n of ctxNotes) {
+        const m = n.match(/(\d+) over the ~(\d+) token budget/);
+        if (m) warns.push(`${m[1]} lorebook ${m[1] === "1" ? "entry is" : "entries are"} over the ${m[2]}-token budget`);
+        if (/unavailable|no longer|Needs a vision|Turn on|No lorebook attached/.test(n)) warns.push(n);
+        else infos.push(n);
+      }
+      for (const w of [...new Set(warns)]) ctxView.appendChild(el("div", "cp-warn", "\u26A0 " + w));
+      if (infos.length) {
+        const det = el("details", "cp-notes");
+        det.appendChild(el("summary", "", "Details"));
+        for (const n of infos) det.appendChild(el("div", "", n));
+        ctxView.appendChild(det);
+      }
     }
 
     if (items.length) {
@@ -1746,6 +1986,9 @@ export function setup(ctx) {
     personaCb.checked = !!settings.includePersona;
     loreCb.checked = !!settings.includeLore;
     budgetNum.value = String(settings.loreBudget);
+    windowNum.value = settings.ctxWindow ? String(settings.ctxWindow) : "";
+    fontSelect.value = settings.fontSize || "medium";
+    root.dataset.fs = settings.fontSize || "medium";
     lenSelect.value = settings.length || "auto";
     promptTa.value = settings.systemPrompt || defaultSystem;
     propCb.checked = settings.proposals !== false;
@@ -1782,6 +2025,37 @@ export function setup(ctx) {
   connSelect.addEventListener("change", () => {
     settings.connectionId = connSelect.value;
     saveSettings();
+  });
+  windowNum.addEventListener("change", () => {
+    const n = Math.floor(Number(windowNum.value) || 0);
+    settings.ctxWindow = n <= 0 ? 0 : Math.max(2000, Math.min(2000000, n));
+    windowNum.value = settings.ctxWindow ? String(settings.ctxWindow) : "";
+    saveSettings();
+    if (ctxSections) renderContextView();
+  });
+  fontSelect.addEventListener("change", () => {
+    settings.fontSize = fontSelect.value;
+    root.dataset.fs = settings.fontSize;
+    saveSettings();
+  });
+  let resetTimer = null;
+  resetAll.addEventListener("click", () => {
+    if (!resetTimer) {
+      resetAll.textContent = "Click again to confirm";
+      resetTimer = setTimeout(() => {
+        resetTimer = null;
+        resetAll.textContent = "Reset all settings";
+      }, 4000);
+      return;
+    }
+    clearTimeout(resetTimer);
+    resetTimer = null;
+    resetAll.textContent = "Reset all settings";
+    settings = { ...JSON.parse(JSON.stringify(BASE_SETTINGS)), connectionId: settings.connectionId, mode: settings.mode };
+    saveSettings();
+    syncSettingsUI();
+    syncVoiceUI();
+    renderDraftView();
   });
   lenSelect.addEventListener("change", () => {
     settings.length = lenSelect.value;
@@ -2732,6 +3006,7 @@ export function setup(ctx) {
     window.removeEventListener("resize", onResize);
     root.remove();
     setModal.remove();
+    document.removeEventListener("scroll", onAnyScroll, true);
     document.removeEventListener("visibilitychange", onVisible);
     clearInterval(watchdog);
     if (bottomObserver) bottomObserver.disconnect();

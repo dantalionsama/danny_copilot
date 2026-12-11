@@ -176,6 +176,8 @@ const DEFAULTS = {
   cardNotes: "",
   cardExamples: { oc: "", ip: "", rpg: "" },
   systemPrompt: "",
+  fontSize: "medium",
+  ctxWindow: 0,
 };
 
 let controller = null;
@@ -257,6 +259,9 @@ function cleanSettings(s) {
     if (["auto", "short", "medium", "long"].includes(s.length)) o.length = s.length;
     o.proposals = s.proposals !== false;
     o.chatEdits = s.chatEdits !== false;
+    if (["small", "medium", "large"].includes(s.fontSize)) o.fontSize = s.fontSize;
+    const cw = Number(s.ctxWindow);
+    if (Number.isFinite(cw)) o.ctxWindow = cw <= 0 ? 0 : Math.max(2000, Math.min(2000000, Math.floor(cw)));
     if (typeof s.systemPrompt === "string") o.systemPrompt = s.systemPrompt.slice(0, 8000);
     if (isVoice(s.voice)) o.voice = s.voice;
     const vt = {};
@@ -578,7 +583,7 @@ const draftPath = (key, sid) => `copilot_draft_${san(key)}_${san(sid)}.json`;
 function emptyDraft() {
   const fields = {};
   for (const k of CARD_FIELDS) fields[k] = "";
-  return { fields, created: null };
+  return { fields, created: null, base: null };
 }
 
 function cleanDraft(raw) {
@@ -589,6 +594,8 @@ function cleanDraft(raw) {
   }
   const c = raw && raw.created;
   if (c && typeof c.id === "string") d.created = { id: c.id.slice(0, 100), name: clip(c.name, 200) };
+  const b = raw && raw.base;
+  if (b && typeof b.id === "string") d.base = { id: b.id.slice(0, 100), name: clip(b.name, 200) };
   return d;
 }
 
@@ -609,14 +616,14 @@ async function getDraft(userId, key, sid) {
 
 async function saveDraft(userId, d) {
   try {
-    await spindle.userStorage.setJson(draftPath(d.key, d.sid), { fields: d.fields, created: d.created }, { userId });
+    await spindle.userStorage.setJson(draftPath(d.key, d.sid), { fields: d.fields, created: d.created, base: d.base }, { userId });
   } catch (e) {
     spindle.log.warn("[Copilot] save draft failed: " + e.message);
   }
 }
 
 const draftHas = (d) => CARD_FIELDS.some((k) => d.fields[k].trim());
-const lightDraft = (d) => ({ fields: d.fields, created: d.created });
+const lightDraft = (d) => ({ fields: d.fields, created: d.created, base: d.base });
 const draftText = (d) =>
   CARD_FIELDS.filter((k) => d.fields[k].trim()).map((k) => `@@${k}\n${d.fields[k].trim()}`).join("\n");
 
@@ -637,6 +644,21 @@ async function getExampleCard(id, userId) {
   if (exampleCache.size > 12) exampleCache.clear();
   exampleCache.set(ck, { at: Date.now(), val });
   return val;
+}
+
+// the card a variant is based on (full text, so the variant keeps its structure)
+async function getBaseCard(id, userId) {
+  const c = await spindle.characters.get(String(id), userId);
+  if (!c) return null;
+  const parts = [
+    ["name", c.name],
+    ["tags", Array.isArray(c.tags) ? c.tags.filter((t) => t !== "danny-copilot").join(", ") : ""],
+    ["creator_notes", clip(c.creator_notes, 3000)],
+    ["scenario", clip(c.scenario, 4000)],
+    ["first_message", clip(c.first_mes, 6000)],
+    ["description", clip(c.description, 12000)],
+  ].filter(([, v]) => v && String(v).trim());
+  return { name: String(c.name || "Card"), text: parts.map(([k, v]) => `@@${k}\n${String(v).trim()}`).join("\n") };
 }
 
 // ---------- lorebooks for General chat ----------
@@ -1040,13 +1062,29 @@ async function buildContext(userId, settings, opts = {}) {
       const dsx = await getSessions(dkey, userId);
       const dr = await getDraft(userId, dkey, dsx.active);
       const has = draftHas(dr);
-      if (has || opts.cardIntent) {
+      if (has || opts.cardIntent || dr.base) {
         cardActive = true;
         const tpl = CARD_TEMPLATES[settings.cardTemplate] || CARD_TEMPLATES.oc;
         let ct = `${CARD_RULES}\n\n${CARD_STYLE}\n\n${tpl.text}\n\n${CARD_NSFW}`;
         if (settings.cardNotes.trim()) ct += `\n\nThe writer's card style notes:\n${settings.cardNotes.trim()}`;
         sections.push({ id: "cardmaker", label: `Card maker (${tpl.name})`, text: ct });
-        const exId = (settings.cardExamples || {})[settings.cardTemplate] || "";
+        if (dr.base) {
+          try {
+            const bc = await getBaseCard(dr.base.id, userId);
+            if (bc) {
+              sections.push({
+                id: "cardbase",
+                label: `Variant base: ${bc.name}`,
+                text: `VARIANT BASE: the writer wants a VARIANT of the existing card "${bc.name}". Use this card as the base: keep its structure, formatting, level of detail and every detail the writer doesn't mention. Change only what the writer asks for (an AU, a new setting, a different dynamic). Give the variant its own name unless told otherwise, and write the complete card in a card_draft block. Never copy a style from anywhere else.\n${bc.text}`,
+              });
+            } else {
+              notes.push("The base card for this variant no longer exists.");
+            }
+          } catch (e) {
+            spindle.log.warn("[Copilot] variant base failed: " + e.message);
+          }
+        }
+        const exId = dr.base ? "" : (settings.cardExamples || {})[settings.cardTemplate] || "";
         if (exId) {
           try {
             const ex = await getExampleCard(exId, userId);
@@ -1766,10 +1804,34 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const d = await activeDraft(userId);
         d.fields = emptyDraft().fields;
         d.created = null;
+        d.base = null;
         await saveDraft(userId, d);
         spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
       } catch (e) {
         spindle.log.warn("[Copilot] draft_clear failed: " + e.message);
+      }
+      break;
+    }
+
+    case "draft_variant": {
+      try {
+        const d = await activeDraft(userId);
+        const id = String(payload.id || "");
+        if (id) {
+          const c = await spindle.characters.get(id, userId);
+          if (!c) throw new Error("That card no longer exists.");
+          d.fields = emptyDraft().fields;
+          d.created = null;
+          d.base = { id, name: clip(c.name, 200) || "Card" };
+        } else {
+          d.base = null;
+        }
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        await sendPreview(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] draft_variant failed: " + e.message);
+        spindle.sendToFrontend({ type: "notice", text: "Couldn't start a variant: " + e.message }, userId);
       }
       break;
     }
@@ -1879,7 +1941,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         }
         const dr = await getDraft(userId, key, sid);
         if (draftHas(dr)) {
-          await spindle.userStorage.setJson(draftPath(ckey, nid), { fields: dr.fields, created: dr.created }, { userId });
+          await spindle.userStorage.setJson(draftPath(ckey, nid), { fields: dr.fields, created: dr.created, base: dr.base }, { userId });
         }
         await saveSessions(ckey, userId, { active: cidx.active, list: [...cidx.list, { id: nid, name: src.name }] });
         spindle.sendToFrontend({
