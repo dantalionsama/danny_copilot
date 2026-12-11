@@ -159,7 +159,7 @@ const STYLES = `
 
   .cp-full .cp-o1 { order:1; } .cp-full .cp-o2 { order:2; } .cp-full .cp-o3 { order:3; } .cp-full .cp-o4 { order:4; }
   .cp-full .cp-o5 { order:5; } .cp-full .cp-o6 { order:6; } .cp-full .cp-o7 { order:7; } .cp-full .cp-o8 { order:8; }
-  .cp-full > .cp-top { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; }
+  .cp-full > .cp-top { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; align-content:flex-start; gap:8px 10px; }
   .cp-full .cp-top > .cp-row { display:contents; }
   .cp-full .cp-sess { flex:0 1 200px !important; min-width:0; }
   .cp-full .cp-conn { flex:0 1 160px !important; min-width:0; }
