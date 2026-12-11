@@ -22,7 +22,7 @@ const ICONS = {
   minimize: '<path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   forward: '<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/>',
-  idcard: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M6 17c.5-1.6 1.7-2.5 3-2.5s2.5.9 3 2.5"/><line x1="15" y1="9" x2="18" y2="9"/><line x1="15" y1="13" x2="18" y2="13"/>',
+  idcard: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M6 17c.5-1.6 1.7-2.5 3-2.5s2.5.9 3 2.5"/><line x1="15" y1="9" x2="18" y2="9"/><line x1="15" y1="13" x2="18" y2="13"/>',  chevron: '<polyline points="6 9 12 15 18 9"/>',
 };
 
 const STYLES = `
@@ -163,7 +163,12 @@ const STYLES = `
   .cp-top { top:4px; margin:0; padding:10px; }
   .cp-bottom { bottom:4px; margin:0; padding:10px; }
 
-  .cp-plist { max-height:300px; overflow-y:auto; display:flex; flex-direction:column; gap:2px; scrollbar-width:thin; }
+  .cp-ghead { cursor:pointer; user-select:none; }
+  .cp-chev { display:grid; place-items:center; flex:none; color:var(--cp-muted); transition:transform 0.15s; }
+  .cp-chev.closed { transform:rotate(-90deg); }
+  .cp-lore.shut .cp-lore-head { margin-bottom:0; }
+  .cp-gbody { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+  .cp-plist { max-height:min(50vh, 420px); overflow-y:auto; display:flex; flex-direction:column; gap:2px; scrollbar-width:thin; }
   .cp-prow { display:flex; gap:6px; align-items:flex-start; padding:3px 4px; border-radius:6px; cursor:pointer; }
   .cp-prow:hover { background:var(--cp-fill-hover); }
   .cp-prow input { accent-color:var(--cp-primary); flex:none; margin:2px 0 0; pointer-events:none; }
@@ -547,6 +552,7 @@ export function setup(ctx) {
   let rangeArmed = false;
   let rangeStart = null;
   let pickScrollTop = null;
+  const openGroups = new Set();
   let loreScrollTop = 0;
   let ridN = 0;
   const pendingCbs = new Map();
@@ -1488,11 +1494,32 @@ export function setup(ctx) {
     return box;
   }
 
+  // collapsible context group: chevron + click-to-toggle on the header, body hidden when closed
+  function finishGroup(id, box, head, force) {
+    const open = force || openGroups.has(id);
+    head.classList.add("cp-ghead");
+    const chev = el("span", "cp-chev" + (open ? "" : " closed"));
+    chev.innerHTML = svg(ICONS.chevron, 14);
+    head.prepend(chev);
+    head.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;
+      if (openGroups.has(id)) openGroups.delete(id);
+      else openGroups.add(id);
+      renderContextView();
+    });
+    if (!open) {
+      while (box.lastChild !== head) box.removeChild(box.lastChild);
+      box.classList.add("shut");
+    }
+    return box;
+  }
+
   function loreGroupEl() {
     const box = el("div", "cp-lore");
     const head = el("div", "cp-lore-head");
     const inCount = ctxLore.filter((x) => x.state === "in" || x.state === "trimmed").length;
-    head.appendChild(el("span", "cp-sec-name", `Lorebook · ${inCount} of ${ctxLore.length} included`));
+    const loreTok = ctxLore.filter((x) => x.state === "in" || x.state === "trimmed").reduce((a, x) => a + (x.tokens || 0), 0);
+    head.append(el("span", "cp-sec-name", `Lorebook · ${inCount} of ${ctxLore.length}`), el("span", "cp-dim", "~" + fmt(loreTok)));
     for (const [label, action] of [["All", "all"], ["None", "none"]]) {
       const b = el("button", "cp-btn", label);
       b.style.cssText = "height:24px;padding:0 8px;font-size:11px;";
@@ -1547,7 +1574,7 @@ export function setup(ctx) {
     list.addEventListener("scroll", () => { loreScrollTop = list.scrollTop; });
     box.appendChild(list);
     requestAnimationFrame(() => { list.scrollTop = loreScrollTop; });
-    return box;
+    return finishGroup("g:lore", box, head);
   }
 
   function pickGroupEl() {
@@ -1555,7 +1582,10 @@ export function setup(ctx) {
     const box = el("div", "cp-lore");
     const head = el("div", "cp-lore-head");
     const how = m.mode === "manual" ? "hand-picked" : "last " + settings.ctxCount;
-    head.appendChild(el("span", "cp-sec-name", `Chat messages · ${m.selected} of ${m.total} (${how})`));
+    const msgTok = m.items.filter((x) => x.sel).reduce((a, x) => a + (x.tokens || 0), 0);
+    const nameEl = el("span", "cp-sec-name", `Chat messages · ${m.selected} of ${m.total}`);
+    nameEl.title = how;
+    head.append(nameEl, el("span", "cp-dim", "~" + fmt(msgTok)));
 
     const mk = (label, title, fn, on) => {
       const b = el("button", "cp-btn" + (on ? " on" : ""), label);
@@ -1628,7 +1658,7 @@ export function setup(ctx) {
     requestAnimationFrame(() => {
       list.scrollTop = pickScrollTop === null ? list.scrollHeight : pickScrollTop;
     });
-    return box;
+    return finishGroup("g:msgs", box, head, rangeArmed);
   }
 
   function renderContextView() {
@@ -1657,7 +1687,18 @@ export function setup(ctx) {
       ctxView.appendChild(d);
     }
 
-    for (const it of items) ctxView.appendChild(secEl(it, total));
+    if (items.length) {
+      const dbox = el("div", "cp-lore");
+      const dhead = el("div", "cp-lore-head");
+      const dname = el("span", "cp-sec-name", "Defaults");
+      dname.title = items.map((it) => it.label).join(", ");
+      dhead.append(dname, el("span", "cp-dim", "~" + fmt(items.reduce((a, it) => a + est(it.text), 0))));
+      dbox.appendChild(dhead);
+      const dbody = el("div", "cp-gbody");
+      for (const it of items) dbody.appendChild(secEl(it, total));
+      dbox.appendChild(dbody);
+      ctxView.appendChild(finishGroup("g:defaults", dbox, dhead));
+    }
     if (ctxGeneral) ctxView.appendChild(generalLoreEl());
     if (ctxLore.length) ctxView.appendChild(loreGroupEl());
     if (ctxMsgs) ctxView.appendChild(pickGroupEl());
