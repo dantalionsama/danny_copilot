@@ -26,7 +26,7 @@ const ICONS = {
 };
 
 const STYLES = `
-  .cp-root {
+  .cp-root, .cp-modal {
     --cp-primary: var(--lumiverse-primary, #7c6dfa);
     --cp-muted: var(--lumiverse-text-muted, rgba(127,127,127,0.85));
     --cp-border: var(--lumiverse-border, rgba(127,127,127,0.28));
@@ -39,7 +39,8 @@ const STYLES = `
     display:flex; flex-direction:column; height:100%; gap:8px; padding:10px; box-sizing:border-box;
     color:var(--lumiverse-text, inherit); font-family:var(--lumiverse-font-family, inherit); font-size:13px;
   }
-  .cp-root select, .cp-root input, .cp-root textarea, .cp-root button { font:inherit; color:inherit; box-sizing:border-box; }
+  .cp-root select, .cp-root input, .cp-root textarea, .cp-root button,
+  .cp-modal select, .cp-modal input, .cp-modal textarea, .cp-modal button { font:inherit; color:inherit; box-sizing:border-box; }
 
   .cp-row { display:flex; gap:6px; align-items:center; }
   .cp-ico { display:grid; place-items:center; flex:none; color:var(--cp-muted); }
@@ -70,9 +71,26 @@ const STYLES = `
   .cp-num { width:44px; height:30px; flex:none; text-align:center; padding:0 4px;
     background:var(--cp-surface); border:1px solid var(--cp-border); border-radius:var(--cp-radius); }
 
-  .cp-set { display:none; flex-direction:column; gap:8px; padding:10px; font-size:12px;
-    background:var(--cp-fill); border:1px solid var(--cp-border); border-radius:var(--cp-radius); }
-  .cp-set.open { display:flex; }
+  .cp-modal { display:none; flex-direction:row; align-items:center; justify-content:center; position:fixed; inset:0;
+    z-index:2147483100; height:auto; gap:0; padding:16px; font-size:13px; background:rgba(0,0,0,0.55); }
+  .cp-modal.open { display:flex; }
+  .cp-modal-card { width:min(520px,100%); max-height:min(780px,100%); display:flex; flex-direction:column; overflow:hidden;
+    background:var(--lumiverse-bg, #101014); border:1px solid var(--cp-border); border-radius:calc(var(--cp-radius) + 4px);
+    box-shadow:0 20px 60px rgba(0,0,0,0.5); }
+  .cp-modal-head { display:flex; align-items:center; justify-content:space-between; padding:12px 14px;
+    border-bottom:1px solid var(--cp-border); }
+  .cp-modal-title { font-size:15px; font-weight:600; }
+  .cp-set { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:14px; padding:14px;
+    font-size:12px; scrollbar-width:thin; }
+  .cp-grp { display:flex; flex-direction:column; gap:9px; padding-bottom:14px; border-bottom:1px solid var(--cp-border); }
+  .cp-grp:last-child { border-bottom:none; padding-bottom:0; }
+  .cp-grp-title { font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:0.06em; color:var(--cp-muted); }
+  .cp-line { justify-content:space-between; cursor:default; }
+  .cp-line .cp-sel { width:180px !important; }
+  .cp-line .cp-num { width:90px !important; }
+  .cp-adv > summary { cursor:pointer; color:var(--cp-muted); font-size:10px; font-weight:600; text-transform:uppercase;
+    letter-spacing:0.06em; margin-bottom:8px; }
+  .cp-adv textarea { width:100%; margin-bottom:8px; }
   .cp-check { display:flex; gap:8px; align-items:center; cursor:pointer; }
   .cp-check input { accent-color:var(--cp-primary); }
   .cp-set textarea { height:110px; resize:vertical; padding:8px 10px; line-height:1.4;
@@ -101,6 +119,17 @@ const STYLES = `
   .cp-act:hover { background:var(--cp-fill-hover); }
   .cp-edit { width:100%; min-height:80px; resize:vertical; padding:8px 10px; line-height:1.4;
     background:var(--cp-surface); border:1px solid var(--cp-border); border-radius:var(--cp-radius); }
+
+  .cp-edit.big { min-height:160px; max-height:60vh; }
+  .cp-full .cp-edit.big { min-height:220px; }
+  .cp-wrap.editing { align-self:stretch; width:100%; max-width:100%; }
+
+  .cp-empty { flex:1; min-height:200px; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:8px; padding:24px 18px; text-align:center; color:var(--cp-muted);
+    border:1px dashed var(--cp-border); border-radius:var(--cp-radius); }
+  .cp-empty-title { font-size:14px; font-weight:600; color:var(--lumiverse-text, inherit); }
+  .cp-empty-hint { font-size:12px; line-height:1.5; max-width:30ch; }
+  .cp-empty .cp-btn.primary { height:32px; margin-top:6px; padding:0 16px; font-weight:600; color:#fff; }
 
   .cp-foot { justify-content:space-between; }
   .cp-readout { font-size:11px; color:var(--cp-muted); white-space:nowrap; }
@@ -206,7 +235,7 @@ const STYLES = `
   .cp-full:not(.wide) > .cp-log, .cp-full:not(.wide) > .cp-bottom { align-self:center; }
   .cp-full:not(.wide) > .cp-top { padding-top:16px; }
   .cp-full:not(.wide) > .cp-bottom { padding-bottom:18px; }
-  .cp-full:not(.wide) > .cp-set, .cp-full:not(.wide) > .cp-ctxview, .cp-full:not(.wide) > .cp-draftview {
+  .cp-full:not(.wide) > .cp-ctxview, .cp-full:not(.wide) > .cp-draftview {
     box-sizing:border-box; width:calc(100% - 40px); max-width:840px; align-self:center; margin-top:8px; }
 
   .cp-root.cp-full.wide { display:grid; --lw:0px; --rw:0px;
@@ -710,11 +739,35 @@ export function setup(ctx) {
     lenSelect.appendChild(o);
   }
   lenRow.append(el("span", "", "Reply length"), lenSelect);
-  const promptLabel = el("span", "cp-dim", "System prompt");
   const promptTa = el("textarea");
   const resetBtn = el("button", "cp-btn", "Reset prompt");
   resetBtn.style.alignSelf = "flex-start";
-  setPanel.append(cardRow, personaRow, loreRow, budgetRow, lenRow, propRow, editRow, mkRow, tplRow, exRow, notesLabel, notesTa, voiceRow, voiceTa, voiceReset, promptLabel, promptTa, resetBtn);
+  for (const r of [budgetRow, lenRow, tplRow, exRow, voiceRow]) r.classList.add("cp-line");
+  const group = (title, ...rows) => {
+    const g = el("div", "cp-grp");
+    g.appendChild(el("div", "cp-grp-title", title));
+    g.append(...rows);
+    return g;
+  };
+  const promptDet = el("details", "cp-adv");
+  promptDet.append(el("summary", "", "System prompt (advanced)"), promptTa, resetBtn);
+  setPanel.append(
+    group("Context sent to Danny", cardRow, personaRow, loreRow, budgetRow),
+    group("Replies & voice", lenRow, voiceRow, voiceTa, voiceReset),
+    group("Proposals", propRow, editRow),
+    group("Card maker", mkRow, tplRow, exRow, notesLabel, notesTa),
+    promptDet,
+  );
+
+  // settings popup (lives on body so it works in the sidebar and fullscreen)
+  const setModal = el("div", "cp-modal");
+  const setCard = el("div", "cp-modal-card");
+  const setHead = el("div", "cp-modal-head");
+  const setClose = iconBtn(ICONS.x, "Close", "cp-act");
+  setHead.append(el("span", "cp-modal-title", "Settings"), setClose);
+  setCard.append(setHead, setPanel);
+  setModal.appendChild(setCard);
+  document.body.appendChild(setModal);
 
   const chatLine = el("div", "cp-dim", "No active chat");
   const log = el("div", "cp-log");
@@ -870,7 +923,7 @@ export function setup(ctx) {
   const side = el("div", "cp-side");
   const sideL = el("div", "cp-side cp-sideL");
   const draftView = el("div", "cp-draftview");
-  root.append(topGroup, setPanel, chatLine, log, ctxView, draftView, bottomGroup, sideL, side);
+  root.append(topGroup, chatLine, log, ctxView, draftView, bottomGroup, sideL, side);
   tab.root.appendChild(root);
 
   input.addEventListener("input", () => {
@@ -980,16 +1033,17 @@ export function setup(ctx) {
     draftView.appendChild(head);
 
     if (!draftHasContent()) {
-      const hint = el(
-        "div",
-        "cp-dim",
-        "No draft yet. Chat about your character, then ask Danny to “make a card”. Her draft appears here so you can edit it and create the card.",
-      );
-      hint.style.whiteSpace = "normal";
-      draftView.appendChild(hint);
+      const empty = el("div", "cp-empty");
+      const ico = el("span", "cp-ico");
+      ico.innerHTML = svg(ICONS.idcard, 30);
       const make = textBtn("Draft a card from this chat", true, requestCardDraft);
-      make.style.alignSelf = "flex-start";
-      draftView.appendChild(make);
+      empty.append(
+        ico,
+        el("div", "cp-empty-title", "No draft yet"),
+        el("div", "cp-empty-hint", "Chat about your character, then draft a card. Danny's draft shows up here so you can edit it before creating the card."),
+        make,
+      );
+      draftView.appendChild(empty);
       return;
     }
 
@@ -1116,7 +1170,7 @@ export function setup(ctx) {
 
   function updateSide() {
     const wide = full && fullWide;
-    const openR = draftOpen || setPanel.classList.contains("open") || (!fullBoth && ctxOpen);
+    const openR = draftOpen || (!fullBoth && ctxOpen);
     const showR = wide && openR;
     const showL = wide && fullBoth && ctxOpen;
     side.classList.toggle("show", showR);
@@ -1132,11 +1186,10 @@ export function setup(ctx) {
     root.classList.toggle("wide", fullWide);
     if (fullBoth) {
       sideL.append(ctxView);
-      side.append(setPanel, draftView);
+      side.append(draftView);
     } else if (fullWide) {
-      side.append(setPanel, ctxView, draftView);
+      side.append(ctxView, draftView);
     } else {
-      root.insertBefore(setPanel, chatLine);
       root.insertBefore(ctxView, bottomGroup);
       root.insertBefore(draftView, bottomGroup);
     }
@@ -1180,7 +1233,6 @@ export function setup(ctx) {
       side.classList.remove("show");
       sideL.classList.remove("show");
       tab.root.appendChild(root);
-      root.insertBefore(setPanel, chatLine);
       root.insertBefore(ctxView, bottomGroup);
       root.insertBefore(draftView, bottomGroup);
       syncLog();
@@ -1193,7 +1245,12 @@ export function setup(ctx) {
 
   fullBtn.addEventListener("click", () => setFull(!full));
   const onKey = (e) => {
-    if (e.key !== "Escape" || !full) return;
+    if (e.key !== "Escape") return;
+    if (setModal.classList.contains("open")) {
+      setSettingsOpen(false);
+      return;
+    }
+    if (!full) return;
     const t = e.target;
     if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT")) return;
     setFull(false);
@@ -1611,8 +1668,7 @@ export function setup(ctx) {
   }
 
   function syncLog() {
-    const setOpen = setPanel.classList.contains("open");
-    log.style.display = (ctxOpen || setOpen || draftOpen) && !(full && fullWide) ? "none" : "";
+    log.style.display = (ctxOpen || draftOpen) && !(full && fullWide) ? "none" : "";
   }
 
   function setCtxOpen(v) {
@@ -1666,12 +1722,15 @@ export function setup(ctx) {
     saveSettings();
   }
 
-  settingsBtn.addEventListener("click", () => {
-    const open = setPanel.classList.toggle("open");
-    if (open) loadCardChoices(false);
+  function setSettingsOpen(open) {
+    setModal.classList.toggle("open", open);
     settingsBtn.classList.toggle("on", open);
-    syncLog();
-    if (full) updateSide();
+    if (open) loadCardChoices(false);
+  }
+  settingsBtn.addEventListener("click", () => setSettingsOpen(!setModal.classList.contains("open")));
+  setClose.addEventListener("click", () => setSettingsOpen(false));
+  setModal.addEventListener("mousedown", (e) => {
+    if (e.target === setModal) setSettingsOpen(false);
   });
   modeSelect.addEventListener("change", () => {
     settings.mode = modeSelect.value;
@@ -2249,8 +2308,14 @@ export function setup(ctx) {
   }
 
   function startEdit(i, wrap) {
-    const ta = el("textarea", "cp-edit");
+    const ta = el("textarea", "cp-edit big");
     ta.value = history[i].content;
+    wrap.classList.add("editing");
+    const fit = () => {
+      ta.style.height = "auto";
+      ta.style.height = Math.min(ta.scrollHeight + 2, Math.round(window.innerHeight * 0.6)) + "px";
+    };
+    ta.addEventListener("input", fit);
     const bar = el("div", "cp-bar show");
     bar.append(
       textBtn("Save", true, () => {
@@ -2266,6 +2331,7 @@ export function setup(ctx) {
     bar.style.gap = "6px";
     wrap.replaceChildren(ta, bar);
     ta.focus();
+    fit();
   }
 
   function renderHistory() {
@@ -2623,6 +2689,7 @@ export function setup(ctx) {
     document.removeEventListener("keydown", onKey);
     window.removeEventListener("resize", onResize);
     root.remove();
+    setModal.remove();
     document.removeEventListener("visibilitychange", onVisible);
     clearInterval(watchdog);
     if (bottomObserver) bottomObserver.disconnect();
