@@ -142,9 +142,9 @@ const STYLES = `
     border-radius:var(--cp-radius); }
   .cp-budget-top { display:flex; align-items:baseline; gap:8px; }
   .cp-budget-num { font-size:20px; font-weight:700; }
-  .cp-bar { display:flex; height:8px; border-radius:4px; overflow:hidden; background:var(--cp-fill-hover); }
-  .cp-bar.over { outline:1px solid var(--lumiverse-danger, #e5484d); }
-  .cp-bar > span { display:block; height:100%; min-width:2px; }
+  .cp-tokbar { display:flex; height:8px; border-radius:4px; overflow:hidden; background:var(--cp-fill-hover); }
+  .cp-tokbar.over { outline:1px solid var(--lumiverse-danger, #e5484d); }
+  .cp-tokbar > span { display:block; height:100%; min-width:2px; }
   .cp-legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11px; color:var(--cp-muted); }
   .cp-legend i { display:inline-block; width:8px; height:8px; margin-right:5px; border-radius:2px; vertical-align:baseline; }
   .cp-warn { padding:6px 10px; font-size:12px; line-height:1.4; border-radius:var(--cp-radius);
@@ -157,12 +157,17 @@ const STYLES = `
     border:1px solid var(--cp-border); border-radius:var(--cp-radius); background:var(--cp-fill-hover); }
   .cp-empty select { max-width:100%; }
 
-  .cp-full .cp-o1 { order:1; } .cp-full .cp-o2 { order:2; } .cp-full .cp-o3 { order:3; } .cp-full .cp-o4 { order:4; }
-  .cp-full .cp-o5 { order:5; } .cp-full .cp-o6 { order:6; } .cp-full .cp-o7 { order:7; } .cp-full .cp-o8 { order:8; }
+  /* fullscreen header, row 1: session + its buttons; row 2: mode, connection, CTX, settings, fullscreen */
+  .cp-full .cp-o2 { order:1; } .cp-full .cp-o3 { order:2; }
+  .cp-full > .cp-top::after { content:""; order:3; flex-basis:100%; height:0; }
+  .cp-full .cp-o1 { order:4; } .cp-full .cp-o4 { order:5; } .cp-full .cp-o5 { order:6; }
+  .cp-full .cp-o6 { order:7; } .cp-full .cp-o7 { order:8; } .cp-full .cp-o8 { order:9; }
   .cp-full > .cp-top { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; align-content:flex-start; gap:8px 10px; }
   .cp-full .cp-top > .cp-row { display:contents; }
-  .cp-full .cp-sess { flex:0 1 200px !important; min-width:0; }
-  .cp-full .cp-conn { flex:0 1 160px !important; min-width:0; }
+  .cp-full .cp-top .cp-ico { display:none; }
+  .cp-full .cp-sess { flex:1 1 0 !important; min-width:0; }
+  .cp-full .cp-top input.cp-field { flex:1 1 0 !important; min-width:0; }
+  .cp-full .cp-conn { flex:1 1 0 !important; min-width:0; }
 
   .cp-edit.big { min-height:160px; max-height:60vh; }
   .cp-full .cp-edit.big { min-height:220px; }
@@ -269,7 +274,7 @@ const STYLES = `
   .cp-full > .cp-top, .cp-full > .cp-chatline, .cp-full > .cp-log, .cp-full > .cp-bottom {
     box-sizing:border-box; width:100%; max-width:880px; padding-left:28px; padding-right:28px; }
   .cp-full .cp-push { margin-left:auto; }
-  .cp-full .cp-toprow .cp-ctx { flex:0 1 190px; }
+  .cp-full .cp-toprow .cp-ctx { flex:0 1 200px; }
   .cp-full > .cp-chatline { padding-top:4px; padding-bottom:8px; }
   .cp-full .cp-log { gap:16px; padding-top:8px; padding-bottom:20px; }
   .cp-full .cp-msg { padding:12px 16px; line-height:1.65; }
@@ -1884,7 +1889,7 @@ export function setup(ctx) {
           winTok ? `of ${fmt(winTok)} · ${Math.round((total / winTok) * 100)}% used` : "tokens with your next message",
         ),
       );
-      const bar = el("div", "cp-bar" + (winTok && total > winTok ? " over" : ""));
+      const bar = el("div", "cp-tokbar" + (winTok && total > winTok ? " over" : ""));
       const segs = [
         ["Defaults", defTok, 1],
         ["Lorebook", loreTok, 0.7],
