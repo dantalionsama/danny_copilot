@@ -49,13 +49,18 @@ Use everything the writer and you discussed in this conversation. Don't invent m
 const CARD_NSFW = `NSFW: add an <nsfw_{{char}}>...</nsfw_{{char}}> block at the end of the description only when the writer asks for one or their style notes say to. Only for characters who are clearly adults (18+); if the age isn't established, ask first. Follow the writer's own style notes and examples for this block, and don't add disclaimers or moralizing.`;
 
 const CARD_STYLE = `CARD STYLE (applies to every template)
-- Concrete over ornate: describe what the character visibly does, says and avoids, not abstract feelings or poetic summaries. No purple prose.
+- Plain and concrete: say what the character visibly does, says and avoids. No metaphors, no poetic compound adjectives (like "velvet-gloved"), no abstract summaries of feelings. Write it like a clear reference sheet, not like prose.
+- Telegraphic: fragments are fine. One clause per bullet, 18 words at most. Don't chain "while", "without" or "rather than" clauses.
+- Say it once: every fact, trait or rule belongs in exactly one section. Before writing a line, check that the card doesn't already cover it, and cut it if it does. Never restate the personality inside VOICE, ATTACHMENT, CONDUCT or FAILURE CONDITIONS: those sections only add new information.
+- Vary your wording: don't use the same descriptive word (quiet, dry, measured, unhurried, calm, etc.) more than twice in the whole card.
+- Use the low end of every count range the template gives.
 - Keep lore tight: for known characters, don't restate canon the model already knows; only the setup, the deviations and what matters for this roleplay.
 - BEHAVIOR: one line per bullet, "When X -> concrete reaction".
-- VOICE: 3-5 short example lines (1-2 sentences each), each labeled by situation. No speeches.
-- FAILURE CONDITIONS: 3-5 short, specific "Never ..." rules.
+- VOICE: example lines under 15 words each, labeled by situation. No speeches.
+- FAILURE CONDITIONS: short, specific rules, one line each.
 - If an NSFW block is requested: short plain labeled lines (for example Anatomy / Style & Kinks / Quirks). No headings, bold or flowery prose inside it.
-- Aim for a description of roughly 700-1000 tokens in total.
+- Aim for a description of roughly 700-1000 tokens in total, and never over 1200.
+- If the writer asks you to tighten a draft: cut repeated information, filler and flowery wording by about the amount they name, keep every important fact and the structure, and return the full updated card_draft with every field.
 If a style reference card is provided below, match its structure, level of detail, tone and formatting exactly, and never its content.`;
 
 const CARD_TEMPLATES = {
@@ -178,6 +183,7 @@ const DEFAULTS = {
   systemPrompt: "",
   fontSize: "medium",
   ctxWindow: 0,
+  tightenPct: 30,
 };
 
 let controller = null;
@@ -260,6 +266,8 @@ function cleanSettings(s) {
     o.proposals = s.proposals !== false;
     o.chatEdits = s.chatEdits !== false;
     if (["small", "medium", "large"].includes(s.fontSize)) o.fontSize = s.fontSize;
+    const tp = Number(s.tightenPct);
+    if (Number.isFinite(tp)) o.tightenPct = Math.max(10, Math.min(60, Math.round(tp)));
     const cw = Number(s.ctxWindow);
     if (Number.isFinite(cw)) o.ctxWindow = cw <= 0 ? 0 : Math.max(2000, Math.min(2000000, Math.floor(cw)));
     if (typeof s.systemPrompt === "string") o.systemPrompt = s.systemPrompt.slice(0, 8000);
@@ -1101,6 +1109,8 @@ async function buildContext(userId, settings, opts = {}) {
       const has = draftHas(dr);
       if (has || opts.cardIntent || dr.base) {
         cardActive = true;
+        const lenSec = sections.find((x) => x.id === "length");
+        if (lenSec) lenSec.text += "\nThis only applies to normal chat replies. Card drafts follow the card style rules instead, whatever the length setting says.";
         const tpl = CARD_TEMPLATES[settings.cardTemplate] || CARD_TEMPLATES.oc;
         let ct = `${CARD_RULES}\n\n${CARD_STYLE}\n\n${tpl.text}\n\n${CARD_NSFW}`;
         if (settings.cardNotes.trim()) ct += `\n\nThe writer's card style notes:\n${settings.cardNotes.trim()}`;

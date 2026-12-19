@@ -178,6 +178,10 @@ const STYLES = `
   .cp-pickfoot { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 16px;
     border-top:1px solid var(--cp-border); font-size:12px; }
   .cp-picktools { display:flex; gap:6px; padding:0 16px 4px; }
+  .cp-tighten { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 10px;
+    border:1px solid var(--cp-border); border-radius:var(--cp-radius); }
+  .cp-tighten input[type=range] { flex:1; min-width:90px; accent-color:var(--cp-primary); }
+  .cp-tighten .cp-dim { min-width:62px; }
   .cp-tobottom { position:absolute; right:14px; top:-46px; width:34px; height:34px; display:none; place-items:center;
     padding:0; cursor:pointer; border-radius:50%; color:inherit; background:var(--cp-surface);
     border:1px solid var(--cp-border); box-shadow:0 4px 14px rgba(0,0,0,0.3); }
@@ -692,6 +696,7 @@ export function setup(ctx) {
     systemPrompt: "",
     fontSize: "medium",
     ctxWindow: 0,
+    tightenPct: 30,
   };
   const BASE_SETTINGS = JSON.parse(JSON.stringify(settings));
 
@@ -1380,6 +1385,18 @@ export function setup(ctx) {
     generate(text, prior, false, true);
   }
 
+  function requestTighten() {
+    if (busy) return;
+    if (draftOpen && !(full && fullBoth)) setDraftOpen(false);
+    if (ctxOpen && !(full && fullBoth)) setCtxOpen(false);
+    const pct = settings.tightenPct || 30;
+    const text = `Tighten the card draft by about ${pct}%: cut repeats, filler and flowery wording, and keep every key fact and the structure.`;
+    const prior = history.slice();
+    history.push({ role: "user", content: text });
+    saveHistory();
+    generate(text, prior, false, true);
+  }
+
   // ---------- card maker ----------
   const FIELD_LABELS = {
     name: "Name",
@@ -1571,6 +1588,27 @@ export function setup(ctx) {
       box.appendChild(row);
       draftView.appendChild(box);
     } else {
+      if (draft && draft.fields && String(draft.fields.description || "").trim()) {
+        const tg = el("div", "cp-tighten");
+        const go = textBtn("Tighten draft", false, requestTighten);
+        go.title = "Ask Danny to cut repeats and filler from the draft";
+        const lab = el("span", "cp-dim", `Cut ~${settings.tightenPct || 30}%`);
+        const rng = el("input");
+        rng.type = "range";
+        rng.min = "10";
+        rng.max = "60";
+        rng.step = "5";
+        rng.value = String(settings.tightenPct || 30);
+        rng.addEventListener("input", () => {
+          lab.textContent = `Cut ~${rng.value}%`;
+        });
+        rng.addEventListener("change", () => {
+          settings.tightenPct = Number(rng.value);
+          saveSettings();
+        });
+        tg.append(go, rng, lab);
+        draftView.appendChild(tg);
+      }
       const area = el("div", "cp-card-actions");
       if (created) {
         area.appendChild(el("span", "cp-dim", `Created “${created.name}”`));
