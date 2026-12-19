@@ -526,6 +526,7 @@ function cleanShelf(raw) {
   for (const x of Array.isArray(raw && raw.items) ? raw.items : []) {
     if (!x || typeof x !== "object" || typeof x.id !== "string") continue;
     const base = { id: san(x.id).slice(0, 40), name: clip(x.name, 120) || "file", on: x.on !== false };
+    if (typeof x.src === "string" && x.src) base.src = x.src.slice(0, 80);
     if (x.kind === "text" && typeof x.text === "string") {
       items.push({ ...base, kind: "text", text: x.text.slice(0, 60000), truncated: x.truncated === true });
     } else if (x.kind === "image" && typeof x.data === "string" && typeof x.thumb === "string") {
@@ -564,6 +565,41 @@ async function saveShelf(userId, shelf) {
 
 const itemTokens = (x) => (x.kind === "image" ? estImg(x.w, x.h) : Math.ceil(x.text.length / 4));
 
+
+// ---------- attach cards, personas and lorebooks (they live on the same shelf as files) ----------
+const tok4 = (s) => Math.ceil(String(s || "").length / 4);
+const CARD_KEYS = [
+  "name", "description", "personality", "scenario", "first_mes", "mes_example", "alternate_greetings",
+  "system_prompt", "post_history_instructions", "creator_notes", "tags",
+];
+
+function cardAttachText(c) {
+  const o = {};
+  for (const k of CARD_KEYS) {
+    const v = c[k];
+    if (Array.isArray(v) ? v.length : v && String(v).trim()) o[k] = v;
+  }
+  return JSON.stringify(o, null, 1);
+}
+
+const personaAddons = (p) =>
+  p && p.metadata && Array.isArray(p.metadata.addons) ? p.metadata.addons.filter((a) => a && typeof a === "object") : [];
+
+function personaAttachText(p, addons) {
+  let t = `Persona: ${p.name}${p.title ? " - " + p.title : ""}`;
+  if (p.description && String(p.description).trim()) t += `\n${String(p.description).trim()}`;
+  for (const a of addons) t += `\n\n[Add-on: ${a.label || "Untitled"}]\n${String(a.content || "").trim()}`;
+  return t;
+}
+
+function bookAttachText(name, entries) {
+  const parts = entries.map((e) => {
+    const keys = Array.isArray(e.key) ? e.key.filter(Boolean).join(", ") : "";
+    return `## ${e.comment || "Entry"}${keys ? ` (keys: ${keys})` : ""}\n${String(e.content || "").trim()}`;
+  });
+  return `Lorebook: ${name}\n\n${parts.join("\n\n")}`;
+}
+
 function lightFiles(items) {
   return items.map((x) => ({
     id: x.id,
@@ -573,6 +609,7 @@ function lightFiles(items) {
     tokens: itemTokens(x),
     thumb: x.kind === "image" ? x.thumb : undefined,
     truncated: x.truncated || undefined,
+    src: x.src || undefined,
   }));
 }
 
@@ -1891,6 +1928,131 @@ spindle.onFrontendMessage(async (payload, userId) => {
       } catch (e) {
         spindle.log.warn("[Copilot] card_undo failed: " + e.message);
         spindle.sendToFrontend({ type: "card_undone", rid, ok: false, error: e.message }, userId);
+      }
+      break;
+    }
+
+    case "persona_list": {
+      const rid = payload.rid;
+      try {
+        const personas = [];
+        let offset = 0;
+        for (let guard = 0; guard < 40; guard++) {
+          const r = await spindle.personas.list({ limit: 100, offset, userId });
+          const data = (r && r.data) || [];
+          for (const p of data) {
+            personas.push({ id: String(p.id), name: String(p.name || "Unnamed"), title: String(p.title || ""), addons: personaAddons(p).length });
+          }
+          offset += data.length;
+          if (!data.length || (r && typeof r.total === "number" && offset >= r.total)) break;
+        }
+        personas.sort((x, y) => x.name.localeCompare(y.name));
+        spindle.sendToFrontend({ type: "persona_list", rid, ok: true, personas }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] persona_list failed: " + e.message);
+        spindle.sendToFrontend({ type: "persona_list", rid, ok: false, error: e.message }, userId);
+      }
+      break;
+    }
+
+    case "attach_info": {
+      const rid = payload.rid;
+      try {
+        const what = String(payload.what || "");
+        const id = String(payload.id || "");
+        let out = {};
+        if (what === "persona") {
+          const p = await spindle.personas.get(id, userId);
+          if (!p) throw new Error("That persona no longer exists.");
+          out = {
+            name: p.name,
+            baseTokens: tok4(personaAttachText(p, [])),
+            addons: personaAddons(p).map((a) => ({
+              id: String(a.id || ""), label: String(a.label || "Untitled"), enabled: a.enabled !== false, tokens: tok4(a.content),
+            })),
+          };
+        } else if (what === "lorebook") {
+          needWB();
+          const bk = await spindle.world_books.get(id, userId);
+          if (!bk) throw new Error("That lorebook no longer exists.");
+          const entries = await listEntries(id, userId);
+          out = {
+            name: bk.name,
+            entries: entries.map((e) => ({
+              id: String(e.id), title: String(e.comment || "Entry"), tokens: tok4(e.content), disabled: !!e.disabled,
+            })),
+          };
+        } else if (what === "card") {
+          const c = await spindle.characters.get(id, userId);
+          if (!c) throw new Error("That card no longer exists.");
+          out = { name: c.name, tokens: tok4(cardAttachText(c)) };
+        } else {
+          throw new Error("Unknown attachment type.");
+        }
+        spindle.sendToFrontend({ type: "attach_info", rid, ok: true, what, ...out }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] attach_info failed: " + e.message);
+        spindle.sendToFrontend({ type: "attach_info", rid, ok: false, error: e.message }, userId);
+      }
+      break;
+    }
+
+    case "attach_add": {
+      try {
+        const what = String(payload.what || "");
+        const id = String(payload.id || "");
+        let name = "";
+        let text = "";
+        if (what === "persona") {
+          const p = await spindle.personas.get(id, userId);
+          if (!p) throw new Error("That persona no longer exists.");
+          const ids = new Set((Array.isArray(payload.addonIds) ? payload.addonIds : []).map(String));
+          const addons = personaAddons(p).filter((a) => ids.has(String(a.id)));
+          name = `Persona: ${p.name}${addons.length ? ` +${addons.length}` : ""}`;
+          text = personaAttachText(p, addons);
+        } else if (what === "lorebook") {
+          needWB();
+          const bk = await spindle.world_books.get(id, userId);
+          if (!bk) throw new Error("That lorebook no longer exists.");
+          const ids = new Set((Array.isArray(payload.entryIds) ? payload.entryIds : []).map(String));
+          const entries = (await listEntries(id, userId)).filter((e) => ids.has(String(e.id)));
+          if (!entries.length) throw new Error("Pick at least one entry.");
+          name = `Lorebook: ${bk.name} (${entries.length})`;
+          text = bookAttachText(bk.name, entries);
+        } else if (what === "card") {
+          const c = await spindle.characters.get(id, userId);
+          if (!c) throw new Error("That card no longer exists.");
+          name = `Card: ${c.name}`;
+          text = cardAttachText(c);
+        } else {
+          throw new Error("Unknown attachment type.");
+        }
+
+        const { key } = await resolveKey(userId);
+        const sidx = await getSessions(key, userId);
+        const shelf = await getShelf(userId, key, sidx.active);
+        const src = `${what}:${id}`;
+        const at = shelf.items.findIndex((x) => x.src === src);
+        let error;
+        const textTotal = shelf.items.filter((x, i) => x.kind === "text" && i !== at).reduce((a, x) => a + x.text.length, 0);
+        if (at < 0 && shelf.items.length >= MAX_FILES) {
+          error = `You can attach up to ${MAX_FILES} files per session.`;
+        } else if (textTotal + Math.min(text.length, 60000) > MAX_TEXT_TOTAL) {
+          error = "That would be too much text for one session. Remove an attachment first.";
+        } else {
+          const item = {
+            id: at >= 0 ? shelf.items[at].id : newId(), kind: "text", name: clip(name, 120), on: true, src,
+            text: text.slice(0, 60000), truncated: text.length > 60000,
+          };
+          if (at >= 0) shelf.items[at] = item;
+          else shelf.items.push(item);
+          await saveShelf(userId, shelf);
+        }
+        spindle.sendToFrontend({ type: "files", files: lightFiles(shelf.items), error }, userId);
+        if (!error) await sendPreview(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] attach_add failed: " + e.message);
+        spindle.sendToFrontend({ type: "files", error: e.message || "Couldn't attach that." }, userId);
       }
       break;
     }

@@ -1,7 +1,7 @@
 const svg = (inner, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 const ICONS = {
   tab: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sliders: '<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>',
@@ -24,6 +24,8 @@ const ICONS = {
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   forward: '<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/>',
   idcard: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M6 17c.5-1.6 1.7-2.5 3-2.5s2.5.9 3 2.5"/><line x1="15" y1="9" x2="18" y2="9"/><line x1="15" y1="13" x2="18" y2="13"/>',  chevron: '<polyline points="6 9 12 15 18 9"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
   arrowdown: '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
 };
 
@@ -131,6 +133,26 @@ const STYLES = `
   .cp-log, .cp-input { font-size:var(--cp-fs); }
   .cp-md code { font-size:0.92em; }
 
+  .cp-menu { position:absolute; left:14px; bottom:calc(100% + 6px); z-index:5; display:none; flex-direction:column;
+    min-width:190px; padding:6px; background:var(--cp-surface); border:1px solid var(--cp-border);
+    border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,0.4); }
+  .cp-menu.open { display:flex; }
+  .cp-menuitem { display:flex; align-items:center; gap:10px; padding:8px 10px; background:none; border:none;
+    border-radius:8px; cursor:pointer; text-align:left; font-size:13px; }
+  .cp-menuitem:hover { background:var(--cp-fill-hover); }
+  .cp-pickq { margin:0 16px 4px; width:calc(100% - 32px); }
+  .cp-pickbody { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:4px;
+    padding:6px 16px 12px; scrollbar-width:thin; }
+  .cp-pickrow { display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%;
+    padding:9px 10px; background:none; border:1px solid transparent; border-radius:var(--cp-radius);
+    cursor:pointer; text-align:left; font-size:13px; }
+  .cp-pickrow:hover { background:var(--cp-fill-hover); border-color:var(--cp-border); }
+  .cp-pickrow.dis .cp-pickname { opacity:0.5; }
+  .cp-pickname { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .cp-pickmsg { padding:16px 4px; white-space:normal; }
+  .cp-pickfoot { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 16px;
+    border-top:1px solid var(--cp-border); font-size:12px; }
+  .cp-picktools { display:flex; gap:6px; padding:0 16px 4px; }
   .cp-tobottom { position:absolute; right:14px; top:-46px; width:34px; height:34px; display:none; place-items:center;
     padding:0; cursor:pointer; border-radius:50%; color:inherit; background:var(--cp-surface);
     border:1px solid var(--cp-border); box-shadow:0 4px 14px rgba(0,0,0,0.3); }
@@ -893,14 +915,13 @@ export function setup(ctx) {
   const sendBtn = el("button", "cp-send");
   const clipBtn = el("button", "cp-clip");
   clipBtn.innerHTML = svg(ICONS.paperclip, 18);
-  clipBtn.title = "Attach text files or images";
+  clipBtn.title = "Attach files, cards, personas or lorebooks";
   clipBtn.setAttribute("aria-label", "Attach files");
   const fileInput = el("input");
   fileInput.type = "file";
   fileInput.multiple = true;
   fileInput.accept = "image/*,text/*,.txt,.md,.markdown,.json,.csv,.log,.html,.xml,.yaml,.yml,.srt,.vtt,.rtf";
   fileInput.style.display = "none";
-  clipBtn.addEventListener("click", () => fileInput.click());
   inputBar.append(clipBtn, input, sendBtn, fileInput);
 
   const chipBar = el("div", "cp-chips");
@@ -1021,7 +1042,240 @@ export function setup(ctx) {
   const toBottom = el("button", "cp-tobottom");
   toBottom.innerHTML = svg(ICONS.arrowdown, 16);
   toBottom.title = "Jump to latest (Alt+B)";
-  bottomGroup.append(foot, chipBar, inputBar, toBottom);
+
+  // ---------- attach menu + pickers (cards, personas, lorebooks) ----------
+  const attachMenu = el("div", "cp-menu");
+  for (const [label, icon, fn] of [
+    ["Upload file", ICONS.paperclip, () => fileInput.click()],
+    ["Character card", ICONS.idcard, () => openPicker("card")],
+    ["Persona", ICONS.user, () => openPicker("persona")],
+    ["Lorebook", ICONS.book, () => openPicker("lorebook")],
+  ]) {
+    const b = el("button", "cp-menuitem");
+    const ic = el("span", "cp-ico");
+    ic.innerHTML = svg(icon, 15);
+    b.append(ic, el("span", "", label));
+    b.addEventListener("click", () => {
+      attachMenu.classList.remove("open");
+      fn();
+    });
+    attachMenu.appendChild(b);
+  }
+  clipBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    attachMenu.classList.toggle("open");
+  });
+  const onDocDown = (e) => {
+    if (!attachMenu.classList.contains("open")) return;
+    if (attachMenu.contains(e.target) || clipBtn.contains(e.target)) return;
+    attachMenu.classList.remove("open");
+  };
+  document.addEventListener("mousedown", onDocDown);
+
+  const pickModal = el("div", "cp-modal");
+  const pickCard = el("div", "cp-modal-card");
+  const pickHead = el("div", "cp-modal-head");
+  const pickTitle = el("span", "cp-modal-title", "");
+  const pickBack = iconBtn(ICONS.chevron, "Back", "cp-act");
+  pickBack.style.transform = "rotate(90deg)";
+  const pickClose = iconBtn(ICONS.x, "Close", "cp-act");
+  const pickLeft = el("div");
+  pickLeft.style.cssText = "display:flex;align-items:center;gap:6px;min-width:0;";
+  pickLeft.append(pickBack, pickTitle);
+  pickHead.append(pickLeft, pickClose);
+  const pickSearch = el("input", "cp-field cp-pickq");
+  pickSearch.placeholder = "Search\u2026";
+  const pickTools = el("div", "cp-picktools");
+  const pickBody = el("div", "cp-pickbody");
+  const pickFoot = el("div", "cp-pickfoot");
+  pickCard.append(pickHead, pickSearch, pickTools, pickBody, pickFoot);
+  pickModal.appendChild(pickCard);
+  document.body.appendChild(pickModal);
+
+  const PICK_TITLES = { card: "Attach a character card", persona: "Attach a persona", lorebook: "Attach a lorebook" };
+  const PICK_MAX_TOKENS = 15000;
+  let pick = { what: "", step: "list", items: [], loading: false, error: "", detail: null, sel: new Set(), q: "", id: "" };
+
+  function closePicker() {
+    pickModal.classList.remove("open");
+    pick.what = "";
+  }
+  pickClose.addEventListener("click", closePicker);
+  pickModal.addEventListener("mousedown", (e) => {
+    if (e.target === pickModal) closePicker();
+  });
+  pickBack.addEventListener("click", () => {
+    pick.step = "list";
+    pick.detail = null;
+    pick.error = "";
+    pick.q = "";
+    pickSearch.value = "";
+    renderPicker();
+  });
+  pickSearch.addEventListener("input", () => {
+    pick.q = pickSearch.value;
+    renderPicker();
+  });
+
+  async function openPicker(what) {
+    pick = { what, step: "list", items: [], loading: true, error: "", detail: null, sel: new Set(), q: "", id: "" };
+    pickSearch.value = "";
+    pickModal.classList.add("open");
+    renderPicker();
+    const r = await rpc({ type: what === "card" ? "card_list" : what === "persona" ? "persona_list" : "book_list" });
+    if (pick.what !== what) return;
+    pick.loading = false;
+    if (!r || !r.ok) pick.error = (r && r.error) || "Couldn't load the list.";
+    else pick.items = (what === "card" ? r.cards : what === "persona" ? r.personas : r.books) || [];
+    renderPicker();
+  }
+
+  async function pickDetail(item) {
+    const what = pick.what;
+    pick.step = "detail";
+    pick.id = item.id;
+    pick.detail = null;
+    pick.loading = true;
+    pick.error = "";
+    pick.q = "";
+    pickSearch.value = "";
+    renderPicker();
+    const r = await rpc({ type: "attach_info", what, id: item.id });
+    if (pick.what !== what || pick.id !== item.id || pick.step !== "detail") return;
+    pick.loading = false;
+    if (!r || !r.ok) {
+      pick.error = (r && r.error) || "Couldn't load that.";
+    } else {
+      pick.detail = r;
+      pick.sel = new Set(
+        what === "persona"
+          ? (r.addons || []).filter((a) => a.enabled).map((a) => a.id)
+          : (r.entries || []).filter((x) => !x.disabled).map((x) => x.id),
+      );
+    }
+    renderPicker();
+  }
+
+  function pickRow(checkable) {
+    return el("label", "cp-pickrow" + (checkable ? " cp-check" : ""));
+  }
+
+  function renderPicker() {
+    const detail = pick.step === "detail";
+    pickTitle.textContent = detail && pick.detail ? pick.detail.name : PICK_TITLES[pick.what] || "";
+    pickBack.style.display = detail ? "" : "none";
+    pickSearch.style.display = !detail || pick.what === "lorebook" ? "" : "none";
+    pickSearch.placeholder = detail ? "Search entries\u2026" : "Search\u2026";
+    pickTools.replaceChildren();
+    pickTools.style.display = "none";
+    pickBody.replaceChildren();
+    pickFoot.replaceChildren();
+    pickFoot.style.display = "none";
+
+    if (pick.loading) {
+      pickBody.appendChild(el("div", "cp-dim cp-pickmsg", "Loading\u2026"));
+      return;
+    }
+    if (pick.error) {
+      pickBody.appendChild(el("div", "cp-card-err cp-pickmsg", pick.error));
+      return;
+    }
+    const q = pick.q.trim().toLowerCase();
+
+    if (!detail) {
+      const rows = pick.items.filter((x) => !q || x.name.toLowerCase().includes(q));
+      if (!rows.length) {
+        pickBody.appendChild(el("div", "cp-dim cp-pickmsg", pick.items.length ? "No matches." : "Nothing here yet."));
+      }
+      for (const it of rows) {
+        const on = files.some((f) => f.src === `${pick.what}:${it.id}`);
+        const row = el("button", "cp-pickrow");
+        let sub = "";
+        if (pick.what === "persona" && it.addons) sub = `${it.addons} add-on${it.addons > 1 ? "s" : ""}`;
+        row.append(el("span", "cp-pickname", it.name), el("span", "cp-dim", on ? "Attached \u2713" : sub));
+        row.addEventListener("click", () => {
+          if (pick.what === "card") ctx.sendToBackend({ type: "attach_add", what: "card", id: it.id });
+          else pickDetail(it);
+        });
+        pickBody.appendChild(row);
+      }
+      return;
+    }
+
+    const d = pick.detail;
+    if (!d) return;
+    const isPersona = pick.what === "persona";
+    const list = isPersona ? d.addons || [] : (d.entries || []).filter((x) => !q || x.title.toLowerCase().includes(q));
+
+    if (!isPersona) {
+      pickTools.style.display = "flex";
+      const all = el("button", "cp-btn", "All");
+      const none = el("button", "cp-btn", "None");
+      all.addEventListener("click", () => {
+        for (const x of d.entries) pick.sel.add(x.id);
+        renderPicker();
+      });
+      none.addEventListener("click", () => {
+        pick.sel.clear();
+        renderPicker();
+      });
+      pickTools.append(all, none);
+    } else {
+      const base = pickRow(false);
+      base.style.cursor = "default";
+      base.append(el("span", "cp-pickname", "Persona description (always sent)"), el("span", "cp-dim", "~" + fmt(d.baseTokens || 0)));
+      pickBody.appendChild(base);
+      if (!list.length) pickBody.appendChild(el("div", "cp-dim cp-pickmsg", "This persona has no add-ons."));
+    }
+
+    for (const x of list) {
+      const row = pickRow(true);
+      if (x.disabled) row.classList.add("dis");
+      const cb = el("input");
+      cb.type = "checkbox";
+      cb.checked = pick.sel.has(x.id);
+      cb.addEventListener("change", () => {
+        if (cb.checked) pick.sel.add(x.id);
+        else pick.sel.delete(x.id);
+        renderPickFoot();
+      });
+      row.append(cb, el("span", "cp-pickname", isPersona ? x.label : x.title), el("span", "cp-dim", "~" + fmt(x.tokens)));
+      pickBody.appendChild(row);
+    }
+    pickFoot.style.display = "flex";
+    renderPickFoot();
+  }
+
+  function renderPickFoot() {
+    const d = pick.detail;
+    if (!d) return;
+    const isPersona = pick.what === "persona";
+    const picked = isPersona ? (d.addons || []).filter((a) => pick.sel.has(a.id)) : (d.entries || []).filter((x) => pick.sel.has(x.id));
+    const total = (isPersona ? d.baseTokens || 0 : 0) + picked.reduce((a, x) => a + (x.tokens || 0), 0);
+    pickFoot.replaceChildren();
+    const info = el("span", total > PICK_MAX_TOKENS ? "cp-card-err" : "cp-dim");
+    info.textContent =
+      (isPersona ? `${picked.length} add-on${picked.length === 1 ? "" : "s"}` : `${picked.length} of ${(d.entries || []).length} entries`) +
+      ` \u00B7 ~${fmt(total)} tokens` +
+      (total > PICK_MAX_TOKENS ? ` \u00B7 over ~${fmt(PICK_MAX_TOKENS)}, the end gets trimmed` : "");
+    const go = el("button", "cp-btn primary", "Attach");
+    go.disabled = !isPersona && !picked.length;
+    go.addEventListener("click", () => {
+      ctx.sendToBackend(
+        isPersona
+          ? { type: "attach_add", what: "persona", id: pick.id, addonIds: [...pick.sel] }
+          : { type: "attach_add", what: "lorebook", id: pick.id, entryIds: [...pick.sel] },
+      );
+      pick.step = "list";
+      pick.detail = null;
+      pick.q = "";
+      pickSearch.value = "";
+      renderPicker();
+    });
+    pickFoot.append(info, go);
+  }
+
+  bottomGroup.append(foot, chipBar, inputBar, toBottom, attachMenu);
   chatLine.classList.add("cp-chatline");
   const side = el("div", "cp-side");
   const sideL = el("div", "cp-side cp-sideL");
@@ -1423,6 +1677,14 @@ export function setup(ctx) {
       }
     }
     if (e.key !== "Escape") return;
+    if (attachMenu.classList.contains("open")) {
+      attachMenu.classList.remove("open");
+      return;
+    }
+    if (pickModal.classList.contains("open")) {
+      closePicker();
+      return;
+    }
     if (setModal.classList.contains("open")) {
       setSettingsOpen(false);
       return;
@@ -1863,19 +2125,23 @@ export function setup(ctx) {
     }
 
     const isLore = (s) => /^lore\d+$/.test(s.id);
-    const items = ctxSections
+    const isFile = (s) => /^file\d+$/.test(s.id);
+    const allItems = ctxSections
       .filter((s) => !isLore(s) && s.id !== "chat")
       .map((s) => ({ id: s.id, label: s.label, text: s.text }));
+    const items = allItems.filter((s) => !isFile(s));
+    const attItems = allItems.filter(isFile);
     const convo = history.slice(-40);
     const total = totalTokens();
 
     {
       const winTok = settings.ctxWindow || 0;
       const defTok = items.reduce((a, it) => a + est(it.text), 0);
+      const attTok = attItems.reduce((a, it) => a + est(it.text), 0);
       const loreTok = ctxSections.filter(isLore).reduce((a, x) => a + est(x.text), 0);
       const msgTok = ctxSections.filter((x) => x.id === "chat").reduce((a, x) => a + est(x.text), 0);
       const convoTok = est(convoText());
-      const otherTok = Math.max(0, total - defTok - loreTok - msgTok - convoTok);
+      const otherTok = Math.max(0, total - defTok - attTok - loreTok - msgTok - convoTok);
       const scale = Math.max(winTok, total) || 1;
 
       const box = el("div", "cp-budget");
@@ -1892,6 +2158,7 @@ export function setup(ctx) {
       const bar = el("div", "cp-tokbar" + (winTok && total > winTok ? " over" : ""));
       const segs = [
         ["Defaults", defTok, 1],
+        ["Attached", attTok, 0.85],
         ["Lorebook", loreTok, 0.7],
         ["Messages", msgTok, 0.45],
         ["Conversation", convoTok, 0.25],
@@ -1943,6 +2210,19 @@ export function setup(ctx) {
       for (const it of items) dbody.appendChild(secEl(it, total));
       dbox.appendChild(dbody);
       ctxView.appendChild(finishGroup("g:defaults", dbox, dhead));
+    }
+    if (attItems.length) {
+      const abox = el("div", "cp-lore");
+      const ahead = el("div", "cp-lore-head");
+      ahead.append(
+        el("span", "cp-sec-name", `Attached \u00B7 ${attItems.length}`),
+        el("span", "cp-dim", "~" + fmt(attItems.reduce((a, it) => a + est(it.text), 0))),
+      );
+      abox.appendChild(ahead);
+      const abody = el("div", "cp-gbody");
+      for (const it of attItems) abody.appendChild(secEl(it, total));
+      abox.appendChild(abody);
+      ctxView.appendChild(finishGroup("g:attached", abox, ahead));
     }
     if (ctxGeneral) ctxView.appendChild(generalLoreEl());
     if (ctxLore.length) ctxView.appendChild(loreGroupEl());
@@ -2922,6 +3202,8 @@ export function setup(ctx) {
       case "card_created":
       case "card_undone":
       case "card_list":
+      case "persona_list":
+      case "attach_info":
       case "book_list": {
         const cb = pendingCbs.get(p.rid);
         if (cb) {
@@ -2932,6 +3214,7 @@ export function setup(ctx) {
       }
       case "files":
         if (Array.isArray(p.files)) files = p.files;
+        if (pickModal.classList.contains("open") && pick.step === "list" && !pick.loading) renderPicker();
         if (p.error) flashNote(p.error);
         else renderChips();
         updateReadout();
@@ -3011,6 +3294,8 @@ export function setup(ctx) {
     window.removeEventListener("resize", onResize);
     root.remove();
     setModal.remove();
+    pickModal.remove();
+    document.removeEventListener("mousedown", onDocDown);
     document.removeEventListener("scroll", onAnyScroll, true);
     document.removeEventListener("visibilitychange", onVisible);
     clearInterval(watchdog);
