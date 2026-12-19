@@ -140,6 +140,26 @@ const STYLES = `
   .cp-menuitem { display:flex; align-items:center; gap:10px; padding:8px 10px; background:none; border:none;
     border-radius:8px; cursor:pointer; text-align:left; font-size:13px; }
   .cp-menuitem:hover { background:var(--cp-fill-hover); }
+  .cp-pickcard { width:min(780px,100%); height:min(88vh,900px); }
+  .cp-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:14px 12px; padding:4px 0; }
+  .cp-grid.books { grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:8px; }
+  .cp-tile { position:relative; display:flex; flex-direction:column; gap:6px; min-width:0; padding:0;
+    background:none; border:none; cursor:pointer; text-align:left; }
+  .cp-tilepic { position:relative; width:100%; aspect-ratio:3/4; display:grid; place-items:center; overflow:hidden;
+    border-radius:var(--cp-radius); border:1px solid var(--cp-border); background:var(--cp-fill-hover);
+    font-size:28px; font-weight:600; color:var(--cp-muted); }
+  .cp-tilepic img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .cp-tile:hover .cp-tilepic { border-color:var(--cp-primary); }
+  .cp-tilename { font-size:12px; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+    overflow:hidden; word-break:break-word; }
+  .cp-tilebadge { position:absolute; left:6px; bottom:6px; padding:2px 7px; font-size:10px; border-radius:999px;
+    background:rgba(0,0,0,0.7); color:#fff; }
+  .cp-tilebadge.on { background:var(--cp-primary); }
+  .cp-grid.books .cp-tile { flex-direction:row; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px;
+    border:1px solid var(--cp-border); border-radius:var(--cp-radius); }
+  .cp-grid.books .cp-tile:hover { border-color:var(--cp-primary); background:var(--cp-fill-hover); }
+  .cp-grid.books .cp-tilepic { display:none; }
+  .cp-grid.books .cp-tilebadge { position:static; flex:none; }
   .cp-pickq { margin:0 16px 4px; width:calc(100% - 32px); }
   .cp-pickbody { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:4px;
     padding:6px 16px 12px; scrollbar-width:thin; }
@@ -1088,6 +1108,7 @@ export function setup(ctx) {
   const pickTools = el("div", "cp-picktools");
   const pickBody = el("div", "cp-pickbody");
   const pickFoot = el("div", "cp-pickfoot");
+  pickCard.classList.add("cp-pickcard");
   pickCard.append(pickHead, pickSearch, pickTools, pickBody, pickFoot);
   pickModal.appendChild(pickCard);
   document.body.appendChild(pickModal);
@@ -1187,18 +1208,34 @@ export function setup(ctx) {
       if (!rows.length) {
         pickBody.appendChild(el("div", "cp-dim cp-pickmsg", pick.items.length ? "No matches." : "Nothing here yet."));
       }
+      const grid = el("div", "cp-grid" + (pick.what === "lorebook" ? " books" : ""));
       for (const it of rows) {
         const on = files.some((f) => f.src === `${pick.what}:${it.id}`);
-        const row = el("button", "cp-pickrow");
-        let sub = "";
-        if (pick.what === "persona" && it.addons) sub = `${it.addons} add-on${it.addons > 1 ? "s" : ""}`;
-        row.append(el("span", "cp-pickname", it.name), el("span", "cp-dim", on ? "Attached \u2713" : sub));
-        row.addEventListener("click", () => {
+        const tile = el("button", "cp-tile");
+        tile.title = it.name;
+        const pic = el("div", "cp-tilepic");
+        if (pick.what !== "lorebook") {
+          const initial = (String(it.name).trim()[0] || "?").toUpperCase();
+          pic.textContent = initial;
+          const img = el("img");
+          img.loading = "lazy";
+          img.alt = "";
+          img.src = `/api/v1/${pick.what === "card" ? "characters" : "personas"}/${encodeURIComponent(it.id)}/avatar`;
+          img.addEventListener("error", () => img.remove());
+          pic.appendChild(img);
+        }
+        let badge = null;
+        if (on) badge = el("span", "cp-tilebadge on", "Attached \u2713");
+        else if (pick.what === "persona" && it.addons) badge = el("span", "cp-tilebadge", `${it.addons} add-on${it.addons > 1 ? "s" : ""}`);
+        if (badge) (pick.what === "lorebook" ? tile : pic).appendChild(badge);
+        tile.append(pic, el("span", "cp-tilename", it.name));
+        tile.addEventListener("click", () => {
           if (pick.what === "card") ctx.sendToBackend({ type: "attach_add", what: "card", id: it.id });
           else pickDetail(it);
         });
-        pickBody.appendChild(row);
+        grid.appendChild(tile);
       }
+      pickBody.appendChild(grid);
       return;
     }
 
