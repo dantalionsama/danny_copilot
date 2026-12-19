@@ -1,30 +1,49 @@
 # Danny Copilot
 
-An out-of-character (OOC) assistant for [Lumiverse](https://docs.lumiverse.chat/). Brainstorm plot, dig into characters, check your lore, tidy up your lorebooks, or just talk shop without touching your roleplay chat. Inspired by [ST-Copilot](https://github.com/Supker/ST-Copilot) for SillyTavern.
+An out-of-character (OOC) assistant for [Lumiverse](https://docs.lumiverse.chat/). Brainstorm plot, dig into characters, check your lore, tidy up your lorebooks, draft character cards, or just talk shop without touching your roleplay chat. Inspired by [ST-Copilot](https://github.com/Supker/ST-Copilot) for SillyTavern.
 
 ## Features
 
 **Chatting**
 - Sidebar tab (plus a fullscreen mode) that follows your theme: colors, fonts, light/dark
+- Fullscreen layout with the context panel on the left, chat in the middle and the card draft on the right
 - Streaming replies with markdown, plus copy, edit, delete, regenerate and continue on any message
 - **Voices:** Default, Danny, Blair and Woinker, each editable. A voice only changes how the assistant talks, never what it writes into your lorebooks or chat
 - **Sessions:** several saved conversations per chat, auto-named from your first message
 - **General mode:** use it with no chat open
 - Pick which connection (model) Copilot uses, separate from your chat
+- Chat font size (small, medium, large) and a jump-to-latest button when you scroll up
 
 **Context you control**
 - Recent chat messages (slider), or hand-pick exact messages and ranges
 - Character card and persona toggles
 - Triggered lorebook entries with a token budget, plus per-entry exclude and pin
-- **Attachments:** text files and images, kept per session and switchable on or off
-- **Context viewer:** see exactly what gets sent, with rough token counts per section
+- **Context viewer:** see exactly what gets sent, with rough token counts. Defaults, attachments, lorebook and messages sit in collapsible groups, with a bar showing where your tokens go. Add your model's context window in the settings to see how full it is
 - Editable system prompt and reply length (Auto / Short / Medium / Long)
+
+**Attachments**
+The paperclip opens a menu:
+- **Upload file:** text files and images
+- **Character card:** pick from your library, sent to Danny as the card's JSON
+- **Persona:** pick a persona and choose which of its add-ons to send along with it
+- **Lorebook:** pick a lorebook, then choose which entries to send, or send them all
+
+Pickers are searchable galleries with avatars. Attachments are kept per session, can be switched on or off without removing them, and show up in the context viewer under **Attached**. Attaching the same thing again replaces the old version.
+
+**Character card maker**
+- Ask Danny to draft a card from your chat. The draft appears in the Card panel, where you can edit it before creating the card (with undo)
+- Pick a card template, an optional example card, and your own style notes
+- **Variants:** start from any card in your library, or one you just made, and tell Danny what to change. The base card is the only reference, so the rest of the card stays as it was
 
 **Changes you approve**
 - **Lorebook proposals:** ask for a new or updated entry and approve it from a card. Pick the target lorebook (the one attached to the character, or any of yours), with undo
 - **Chat edits:** ask for a fix to a numbered chat message and review a word-level diff before applying. Undo refuses to overwrite anything you've edited since
 
-Nothing in your chats or lorebooks is changed without your tap on **Approve**.
+Nothing in your chats, lorebooks or card library is changed without your tap on **Approve** or **Create**.
+
+**Settings and shortcuts**
+- Settings open in a popup, grouped by what they do, with a reset-all button (it keeps your connection and mode)
+- Shortcuts while Copilot is focused: `Alt+F` fullscreen, `Alt+X` context, `Alt+D` card draft, `Alt+,` settings, `Alt+B` jump to latest
 
 ## Install
 
@@ -40,9 +59,9 @@ A **Copilot** tab appears in the sidebar.
 |---|---|
 | `generation` | Generating replies and reading which lorebook entries are triggered |
 | `chats`, `chat_mutation` | Reading the active chat, and applying chat edits you approve |
-| `characters` | Reading the character card and its attached lorebooks |
-| `personas` | Reading your active persona |
-| `world_books` | Creating or updating lorebook entries you approve |
+| `characters` | Reading character cards and their attached lorebooks, and creating cards you approve |
+| `personas` | Reading your personas and their add-ons |
+| `world_books` | Reading lorebooks you attach, and creating or updating entries you approve |
 
 Your Copilot history, settings and attachments are stored per user by Lumiverse. Chat context and attachments only go to the connection you choose.
 
@@ -51,6 +70,8 @@ Your Copilot history, settings and attachments are stored per user by Lumiverse.
 - Token counts are rough estimates (characters ÷ 4; images are estimated from their size), not a real tokenizer.
 - Images need a vision-capable model. They are resized before being stored.
 - The lorebook uses Lumiverse's own activation rules, so it matches what a normal generation would trigger.
+- Each attached card, persona or lorebook is trimmed at around 15k tokens, and there's a cap on how much text one session can hold.
+- Global persona add-ons aren't supported yet. Only a persona's own add-ons can be attached.
 - Lorebook and chat-edit proposals can be switched off in the settings (⚙).
 
 ## Credits
