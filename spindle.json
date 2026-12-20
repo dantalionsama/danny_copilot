@@ -1,12 +1,20 @@
 {
-  "version": "1.4.1",
+  "version": "1.5.0",
   "name": "Danny Copilot",
   "identifier": "danny_copilot",
   "author": "dantalionsama",
   "github": "https://github.com/dantalionsama/danny_copilot",
   "homepage": "https://github.com/dantalionsama/danny_copilot",
   "description": "OOC meta-assistant for brainstorming and lore, ported from ST-Copilot.",
-  "permissions": ["generation", "chats", "chat_mutation", "characters", "personas", "world_books"],
+  "permissions": [
+    "generation",
+    "chats",
+    "chat_mutation",
+    "characters",
+    "personas",
+    "world_books",
+    "presets"
+  ],
   "entry_backend": "dist/backend.js",
   "entry_frontend": "dist/frontend.js"
 }

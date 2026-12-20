@@ -22,6 +22,35 @@ const VOICE_NOTE =
 const isVoice = (v) => v === "default" || Object.prototype.hasOwnProperty.call(DEFAULT_VOICES, v);
 
 const CARD_FIELDS = ["name", "tags", "creator_notes", "scenario", "first_message", "description", "alternate_greetings"];
+const BOOK_INTENT_RE = /\b(make|create|write|draft|build|generate|compile)\b[^\n]{0,80}\b(?:lore ?books?|world ?books?)\b(?!\s+entr)/i;
+
+const BOOK_RULES = `LOREBOOK MAKER: when the writer asks you to create a NEW lorebook, write the whole book as a lorebook_draft block at the end of your reply. The app shows it in a draft panel where the writer edits every entry before creating the book. Exact format:
+<lorebook_draft>
+@@name
+Book name
+@@description
+One short line about the book.
+@@entry Entry title | key one, key two, key three
+Entry content.
+@@entry Another entry title | keys
+Content.
+</lorebook_draft>
+Rules:
+- Entry content: plain facts in 1-5 short sentences or lines. No purple prose, no metaphors, no markdown headings. Every fact lives in exactly one entry; never restate one entry inside another.
+- Keys: 2-6 words or short phrases that would really appear in the roleplay (names, nicknames, places, terms), lowercase.
+- Aim for 8-20 entries unless the writer says otherwise, and at most 30 per reply.
+- If the writer asks for MORE entries, write only the new entries and add the line "@@mode append" first inside the block. Otherwise the block replaces the whole draft.
+- Write one short reply first, then the block. Don't describe the entries twice.`;
+
+const PRESET_EDIT_RULES = `PRESET EDITS: the writer attached one or more presets. Blocks are numbered like "#3". You can review them, explain what a block does, and suggest improvements. When you suggest a concrete change to ONE block, end your reply with a block in this exact format (one block per change, at most 5):
+<preset_edit preset="Preset name">
+block: #3 Block name
+note: one short line on why
+content:
+the complete new text of that block
+</preset_edit>
+Rules: never change anything the writer didn't ask for; keep macros like {{char}}, {{user}} and {{getvar::x}} exactly as they are; give the full replacement text of the block, not a fragment. The writer reviews a diff and approves each change, so only propose edits when asked or when the fix is clear.`;
+
 const CARD_INTENT_RE = /\b(make|create|write|draft|build|generate|turn|compile)\b[^\n]{0,80}\bcard\b/i;
 
 const CARD_RULES = `CARD MAKER
@@ -184,6 +213,7 @@ const DEFAULTS = {
   fontSize: "medium",
   ctxWindow: 0,
   tightenPct: 30,
+  bookMaker: true,
 };
 
 let controller = null;
@@ -266,6 +296,7 @@ function cleanSettings(s) {
     o.proposals = s.proposals !== false;
     o.chatEdits = s.chatEdits !== false;
     if (["small", "medium", "large"].includes(s.fontSize)) o.fontSize = s.fontSize;
+    o.bookMaker = s.bookMaker !== false;
     const tp = Number(s.tightenPct);
     if (Number.isFinite(tp)) o.tightenPct = Math.max(10, Math.min(60, Math.round(tp)));
     const cw = Number(s.ctxWindow);
@@ -576,6 +607,29 @@ const itemTokens = (x) => (x.kind === "image" ? estImg(x.w, x.h) : Math.ceil(x.t
 
 // ---------- attach cards, personas and lorebooks (they live on the same shelf as files) ----------
 const tok4 = (s) => Math.ceil(String(s || "").length / 4);
+
+function needPresets() {
+  if (!spindle.presets) {
+    throw new Error("Danny Copilot doesn't have the presets permission yet. Approve it in the extension's permissions.");
+  }
+}
+
+// blocks that carry text (structural markers and categories have none)
+const presetTextBlocks = (p) => (Array.isArray(p && p.prompt_order) ? p.prompt_order : []).filter((b) => b && !b.marker);
+
+function presetAttachText(p, blocks) {
+  const all = Array.isArray(p.prompt_order) ? p.prompt_order : [];
+  const order = all.map((b) => (b.marker === "category" ? `[Category: ${b.name}]` : b.marker ? `[${b.marker}]` : b.name)).join(" > ");
+  let params = "";
+  try {
+    params = JSON.stringify(p.parameters || {});
+  } catch (e) {
+    params = "";
+  }
+  const nums = new Map(presetTextBlocks(p).map((b, i) => [b.id, i + 1]));
+  const parts = blocks.map((b) => `## #${nums.get(b.id) || "?"} ${b.name || "Untitled"} (${b.role}, ${b.position}${b.position === "in_history" ? ` depth ${b.depth}` : ""}, ${b.enabled ? "on" : "off"})\n${String(b.content || "").trim()}`);
+  return `Preset: ${p.name}\nBlock order: ${order}\nParameters: ${clip(params, 1500)}\n\n${parts.join("\n\n")}`;
+}
 const CARD_KEYS = [
   "name", "description", "personality", "scenario", "first_mes", "mes_example", "alternate_greetings",
   "system_prompt", "post_history_instructions", "creator_notes", "tags",
@@ -628,7 +682,28 @@ const draftPath = (key, sid) => `copilot_draft_${san(key)}_${san(sid)}.json`;
 function emptyDraft() {
   const fields = {};
   for (const k of CARD_FIELDS) fields[k] = "";
-  return { fields, created: null, base: null };
+  return { fields, created: null, base: null, book: { name: "", description: "", entries: [], created: null } };
+}
+
+function cleanBook(raw) {
+  const out = { name: "", description: "", entries: [], created: null };
+  if (!raw || typeof raw !== "object") return out;
+  out.name = clip(raw.name, 200);
+  out.description = clip(raw.description, 600);
+  for (const e of (Array.isArray(raw.entries) ? raw.entries : []).slice(0, 300)) {
+    if (!e || typeof e !== "object") continue;
+    const keys = (Array.isArray(e.keys) ? e.keys : []).map((k) => clip(String(k).trim(), 100)).filter(Boolean).slice(0, 30);
+    out.entries.push({ id: san(e.id || "").slice(0, 40) || newId(), title: clip(e.title, 200), keys, content: clip(e.content, 12000) });
+  }
+  const c = raw.created;
+  if (c && typeof c.id === "string") out.created = { id: c.id.slice(0, 100), name: clip(c.name, 200), count: Number(c.count) || 0 };
+  return out;
+}
+
+function bookDraftText(b) {
+  const lines = [`@@name\n${b.name}`, `@@description\n${b.description}`];
+  for (const e of b.entries) lines.push(`@@entry ${e.title} | ${e.keys.join(", ")}\n${e.content}`);
+  return lines.join("\n");
 }
 
 function cleanDraft(raw) {
@@ -641,6 +716,7 @@ function cleanDraft(raw) {
   if (c && typeof c.id === "string") d.created = { id: c.id.slice(0, 100), name: clip(c.name, 200) };
   const b = raw && raw.base;
   if (b && typeof b.id === "string") d.base = { id: b.id.slice(0, 100), name: clip(b.name, 200) };
+  d.book = cleanBook(raw && raw.book);
   return d;
 }
 
@@ -661,14 +737,14 @@ async function getDraft(userId, key, sid) {
 
 async function saveDraft(userId, d) {
   try {
-    await spindle.userStorage.setJson(draftPath(d.key, d.sid), { fields: d.fields, created: d.created, base: d.base }, { userId });
+    await spindle.userStorage.setJson(draftPath(d.key, d.sid), { fields: d.fields, created: d.created, base: d.base, book: d.book }, { userId });
   } catch (e) {
     spindle.log.warn("[Copilot] save draft failed: " + e.message);
   }
 }
 
 const draftHas = (d) => CARD_FIELDS.some((k) => d.fields[k].trim());
-const lightDraft = (d) => ({ fields: d.fields, created: d.created, base: d.base });
+const lightDraft = (d) => ({ fields: d.fields, created: d.created, base: d.base, book: d.book });
 const draftText = (d) =>
   CARD_FIELDS.filter((k) => d.fields[k].trim()).map((k) => `@@${k}\n${d.fields[k].trim()}`).join("\n");
 
@@ -1159,6 +1235,28 @@ async function buildContext(userId, settings, opts = {}) {
     }
   }
 
+  // lorebook maker: instructions when the writer asks for a new lorebook or a book draft exists
+  if (settings.bookMaker) {
+    try {
+      const bkey = sessionKeyFor(settings, active);
+      const bsx = await getSessions(bkey, userId);
+      const bd = await getDraft(userId, bkey, bsx.active);
+      const hasBook = bd.book && bd.book.entries.length > 0;
+      if (hasBook || opts.bookIntent) {
+        sections.push({ id: "bookmaker", label: "Lorebook maker (instructions)", text: BOOK_RULES });
+        if (hasBook) {
+          sections.push({
+            id: "bookdraft",
+            label: "Lorebook draft (current)",
+            text: `CURRENT LOREBOOK DRAFT. To change it, write the full lorebook_draft block again, or add entries with @@mode append.\n${bookDraftText(bd.book)}`,
+          });
+        }
+      }
+    } catch (e) {
+      spindle.log.warn("[Copilot] lorebook maker failed: " + e.message);
+    }
+  }
+
   // attachments: text files go into the system message, images ride on the last user message
   let images = [];
   let imgTokensTotal = 0;
@@ -1166,6 +1264,9 @@ async function buildContext(userId, settings, opts = {}) {
     const shelfKey = sessionKeyFor(settings, active);
     const sidx = await getSessions(shelfKey, userId);
     const shelf = await getShelf(userId, shelfKey, sidx.active);
+    if (shelf.items.some((x) => x.on && typeof x.src === "string" && x.src.startsWith("preset:"))) {
+      sections.push({ id: "presetedits", label: "Preset edit proposals (instructions)", text: PRESET_EDIT_RULES });
+    }
     shelf.items
       .filter((x) => x.on && x.kind === "text")
       .forEach((x, i) => {
@@ -1942,6 +2043,239 @@ spindle.onFrontendMessage(async (payload, userId) => {
       break;
     }
 
+    case "book_merge": {
+      try {
+        const d = await activeDraft(userId);
+        const src = payload.book && typeof payload.book === "object" ? payload.book : {};
+        const incoming = cleanBook({ ...src, entries: (Array.isArray(src.entries) ? src.entries : []).slice(0, 30).map((e) => ({ ...e, id: "" })) });
+        if (payload.book && payload.book.mode === "append") {
+          d.book.entries = d.book.entries.concat(incoming.entries).slice(0, 300);
+        } else if (incoming.entries.length) {
+          d.book.entries = incoming.entries;
+        }
+        if (incoming.name) d.book.name = incoming.name;
+        if (incoming.description) d.book.description = incoming.description;
+        d.book.created = null;
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        await sendPreview(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] book_merge failed: " + e.message);
+      }
+      break;
+    }
+
+    case "book_edit": {
+      try {
+        const d = await activeDraft(userId);
+        const nb = cleanBook(payload.book);
+        d.book = { ...nb, created: d.book.created };
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d), quiet: true }, userId);
+        await sendPreview(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] book_edit failed: " + e.message);
+      }
+      break;
+    }
+
+    case "book_clear": {
+      try {
+        const d = await activeDraft(userId);
+        d.book = cleanBook(null);
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        await sendPreview(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] book_clear failed: " + e.message);
+      }
+      break;
+    }
+
+    case "book_create": {
+      const rid = payload.rid;
+      let madeId = "";
+      try {
+        needWB();
+        const d = await activeDraft(userId);
+        const b = d.book;
+        const entries = b.entries.filter((e) => e.content.trim() || e.title.trim());
+        if (!entries.length) throw new Error("There are no entries in the draft yet.");
+        const name = b.name.trim() || "Copilot lorebook";
+        const book = await spindle.world_books.create({ name, description: b.description || "" }, userId);
+        madeId = book.id;
+        for (const e of entries) {
+          await spindle.world_books.entries.create(
+            book.id,
+            { key: e.keys, content: e.content, comment: e.title || "Untitled entry", disabled: false },
+            userId,
+          );
+        }
+        let activated = false;
+        if (payload.activate === true) {
+          try {
+            await spindle.world_books.activateGlobal(book.id, userId);
+            activated = true;
+          } catch (err) {
+            spindle.log.warn("[Copilot] activateGlobal failed: " + err.message);
+          }
+        }
+        d.book.created = { id: book.id, name, count: entries.length };
+        await saveDraft(userId, d);
+        loreCache.clear();
+        namesCache.clear();
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        spindle.sendToFrontend({ type: "book_created", rid, ok: true, id: book.id, name, count: entries.length, activated }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] book_create failed: " + e.message);
+        if (madeId) {
+          try {
+            await spindle.world_books.delete(madeId, userId);
+          } catch (err) {
+            /* best effort */
+          }
+        }
+        spindle.sendToFrontend({ type: "book_created", rid, ok: false, error: e.message || "Couldn't create the lorebook." }, userId);
+      }
+      break;
+    }
+
+    case "book_undo": {
+      const rid = payload.rid;
+      try {
+        needWB();
+        const d = await activeDraft(userId);
+        const id = String(payload.id || "");
+        if (!d.book.created || d.book.created.id !== id) throw new Error("That isn't the lorebook created from this draft.");
+        await spindle.world_books.delete(id, userId);
+        d.book.created = null;
+        await saveDraft(userId, d);
+        loreCache.clear();
+        namesCache.clear();
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        spindle.sendToFrontend({ type: "book_undone", rid, ok: true }, userId);
+      } catch (e) {
+        spindle.sendToFrontend({ type: "book_undone", rid, ok: false, error: e.message || "Couldn't undo." }, userId);
+      }
+      break;
+    }
+
+    case "preset_list": {
+      const rid = payload.rid;
+      try {
+        needPresets();
+        const presets = [];
+        let offset = 0;
+        for (let guard = 0; guard < 20; guard++) {
+          const r = await spindle.presets.list({ limit: 100, offset, userId });
+          const data = (r && r.data) || [];
+          for (const p of data) presets.push({ id: String(p.id), name: String(p.name || "Unnamed"), blocks: presetTextBlocks(p).length });
+          offset += data.length;
+          if (!data.length || (r && typeof r.total === "number" && offset >= r.total)) break;
+        }
+        let activeId = "";
+        try {
+          const active = await spindle.chats.getActive(userId);
+          const a = await spindle.presets.getActive(active && active.id ? active.id : undefined, userId);
+          activeId = (a && a.preset_id) || "";
+        } catch (e) {
+          /* the picker still works without it */
+        }
+        presets.sort((x, y) => (x.id === activeId ? -1 : y.id === activeId ? 1 : x.name.localeCompare(y.name)));
+        spindle.sendToFrontend({ type: "preset_list", rid, ok: true, presets, activeId }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] preset_list failed: " + e.message);
+        spindle.sendToFrontend({ type: "preset_list", rid, ok: false, error: e.message }, userId);
+      }
+      break;
+    }
+
+    case "preset_lookup": {
+      const rid = payload.rid;
+      try {
+        needPresets();
+        const { key } = await resolveKey(userId);
+        const sidx = await getSessions(key, userId);
+        const shelf = await getShelf(userId, key, sidx.active);
+        const cands = [];
+        for (const x of shelf.items) {
+          if (typeof x.src === "string" && x.src.startsWith("preset:")) {
+            const p = await spindle.presets.get(x.src.slice(7), userId);
+            if (p) cands.push(p);
+          }
+        }
+        if (!cands.length) throw new Error("Attach the preset first (paperclip > Preset).");
+        const want = String(payload.preset || "").trim().toLowerCase();
+        const p = cands.find((c) => String(c.name).trim().toLowerCase() === want) || (cands.length === 1 ? cands[0] : null);
+        if (!p) throw new Error(`I couldn't tell which attached preset “${payload.preset}” is.`);
+        const blocks = presetTextBlocks(p);
+        const ref = String(payload.block || "");
+        const mm = ref.match(/^(?:#\s*(\d+))?\s*[:.\-]?\s*(.*)$/);
+        const idx = mm && mm[1] ? parseInt(mm[1], 10) - 1 : -1;
+        const nm = ((mm && mm[2]) || "").trim().toLowerCase();
+        const blk = (nm && blocks.find((b) => String(b.name).trim().toLowerCase() === nm)) || (idx >= 0 ? blocks[idx] : null);
+        if (!blk) throw new Error(`I couldn't find the block “${ref}” in that preset.`);
+        spindle.sendToFrontend(
+          { type: "preset_lookup", rid, ok: true, presetId: p.id, presetName: p.name, blockId: blk.id, blockName: blk.name || "Untitled", before: String(blk.content || "") },
+          userId,
+        );
+      } catch (e) {
+        spindle.sendToFrontend({ type: "preset_lookup", rid, ok: false, error: e.message || "Lookup failed." }, userId);
+      }
+      break;
+    }
+
+    case "preset_apply": {
+      const rid = payload.rid;
+      try {
+        needPresets();
+        const content = String(payload.content == null ? "" : payload.content).slice(0, 60000);
+        const p = await spindle.presets.get(String(payload.presetId || ""), userId);
+        if (!p) throw new Error("That preset no longer exists.");
+        const blk = (p.prompt_order || []).find((b) => b.id === payload.blockId);
+        if (!blk) throw new Error("That block no longer exists.");
+        let target = p;
+        if (payload.copy === true) {
+          const copyName = `${p.name} (Copilot edit)`;
+          let found = null;
+          for (let offset = 0; offset < 1000 && !found; offset += 100) {
+            const r = await spindle.presets.list({ limit: 100, offset, userId });
+            const data = (r && r.data) || [];
+            found = data.find((x) => x.name === copyName && x.metadata && x.metadata.copilot_copy_of === p.id) || null;
+            if (data.length < 100) break;
+          }
+          target =
+            found ||
+            (await spindle.presets.create(
+              {
+                name: copyName,
+                provider: p.provider,
+                engine: p.engine,
+                parameters: p.parameters || {},
+                prompt_order: p.prompt_order || [],
+                prompts: p.prompts || {},
+                metadata: { ...(p.metadata || {}), copilot_copy_of: p.id },
+              },
+              userId,
+            ));
+        } else if (typeof payload.base === "string" && String(blk.content || "") !== payload.base) {
+          throw new Error("That block changed since Danny read it. Re-attach the preset and ask again.");
+        }
+        const tb = (target.prompt_order || []).find((b) => b.id === payload.blockId);
+        if (!tb) throw new Error("That block isn't in the copy.");
+        const prev = String(tb.content || "");
+        await spindle.presets.blocks.update(target.id, payload.blockId, { content }, userId);
+        spindle.sendToFrontend(
+          { type: "preset_apply", rid, ok: true, presetId: target.id, presetName: target.name, copy: target.id !== p.id, prev },
+          userId,
+        );
+      } catch (e) {
+        spindle.log.warn("[Copilot] preset_apply failed: " + e.message);
+        spindle.sendToFrontend({ type: "preset_apply", rid, ok: false, error: e.message || "Couldn't apply that." }, userId);
+      }
+      break;
+    }
+
     case "persona_list": {
       const rid = payload.rid;
       try {
@@ -1992,6 +2326,17 @@ spindle.onFrontendMessage(async (payload, userId) => {
               id: String(e.id), title: String(e.comment || "Entry"), tokens: tok4(e.content), disabled: !!e.disabled,
             })),
           };
+        } else if (what === "preset") {
+          needPresets();
+          const p = await spindle.presets.get(id, userId);
+          if (!p) throw new Error("That preset no longer exists.");
+          const nums = presetTextBlocks(p);
+          out = {
+            name: p.name,
+            entries: nums.map((b, i) => ({
+              id: String(b.id), title: `#${i + 1} ${b.name || "Untitled"}`, tokens: tok4(b.content), disabled: !b.enabled,
+            })),
+          };
         } else if (what === "card") {
           const c = await spindle.characters.get(id, userId);
           if (!c) throw new Error("That card no longer exists.");
@@ -2029,6 +2374,15 @@ spindle.onFrontendMessage(async (payload, userId) => {
           if (!entries.length) throw new Error("Pick at least one entry.");
           name = `Lorebook: ${bk.name} (${entries.length})`;
           text = bookAttachText(bk.name, entries);
+        } else if (what === "preset") {
+          needPresets();
+          const p = await spindle.presets.get(id, userId);
+          if (!p) throw new Error("That preset no longer exists.");
+          const ids = new Set((Array.isArray(payload.entryIds) ? payload.entryIds : []).map(String));
+          const blocks = presetTextBlocks(p).filter((b) => ids.has(String(b.id)));
+          if (!blocks.length) throw new Error("Pick at least one block.");
+          name = `Preset: ${p.name} (${blocks.length})`;
+          text = presetAttachText(p, blocks);
         } else if (what === "card") {
           const c = await spindle.characters.get(id, userId);
           if (!c) throw new Error("That card no longer exists.");
@@ -2220,14 +2574,18 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const text = String(payload.text || "");
         const cardForce = settings.cardMaker && payload.cardForce === true;
         const cardIntent = settings.cardMaker && (cardForce || CARD_INTENT_RE.test(text));
-        const llmText = cardForce
+        const bookForce = settings.bookMaker && payload.bookForce === true;
+        const bookIntent = settings.bookMaker && (bookForce || BOOK_INTENT_RE.test(text));
+        const llmText = bookForce
+          ? `${text}\n\n(Write the lorebook now: one short reply, then the complete lorebook_draft block in the exact format from the lorebook maker instructions.)`
+          : cardForce
           ? `${text}\n\n(Write the card now: one short reply, then the complete card_draft block in the exact format from the card maker instructions.)`
           : text;
-        const { sections, images, cardActive } = await buildContext(userId, settings, { forSend: true, cardIntent, text });
+        const { sections, images, cardActive } = await buildContext(userId, settings, { forSend: true, cardIntent, bookIntent, text });
 
         const fullHistory = cleanHistory(payload.history);
         const past = fullHistory
-          .slice(cardActive ? -200 : -40)
+          .slice(cardActive || bookIntent ? -200 : -40)
           .map(({ role, content }) => ({ role, content }));
         const lastContent = images.length
           ? [{ type: "text", text: llmText }, ...images.map((im) => ({ type: "image", data: im.data, mime_type: im.mime }))]

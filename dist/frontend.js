@@ -1,7 +1,7 @@
 const svg = (inner, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 const ICONS = {
   tab: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sliders: '<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>',
@@ -26,6 +26,7 @@ const ICONS = {
   idcard: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M6 17c.5-1.6 1.7-2.5 3-2.5s2.5.9 3 2.5"/><line x1="15" y1="9" x2="18" y2="9"/><line x1="15" y1="13" x2="18" y2="13"/>',  chevron: '<polyline points="6 9 12 15 18 9"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+  presetIco: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
   arrowdown: '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
 };
 
@@ -141,6 +142,15 @@ const STYLES = `
     border-radius:8px; cursor:pointer; text-align:left; font-size:13px; }
   .cp-menuitem:hover { background:var(--cp-fill-hover); }
   .cp-pickcard { width:min(780px,100%); height:min(88vh,900px); }
+  .cp-tabs { display:flex; gap:6px; margin-bottom:6px; }
+  .cp-tab { flex:1; height:30px; padding:0 10px; cursor:pointer; background:none; border:1px solid var(--cp-border);
+    border-radius:var(--cp-radius); font-size:12px; }
+  .cp-tab:hover { background:var(--cp-fill-hover); }
+  .cp-tab.on { border-color:var(--cp-primary); background:var(--cp-tint); font-weight:600; }
+  .cp-bentries { display:flex; flex-direction:column; gap:8px; }
+  .cp-bentry { display:flex; flex-direction:column; gap:6px; padding:8px; border:1px solid var(--cp-border);
+    border-radius:var(--cp-radius); }
+  .cp-bentry .cp-field { width:100%; }
   .cp-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(84px,1fr)); gap:10px 8px; padding:4px 0; }
   .cp-grid.books { grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:6px; }
   .cp-tile { position:relative; display:flex; flex-direction:column; gap:6px; min-width:0; padding:0;
@@ -540,7 +550,7 @@ function nameFromText(t) {
 }
 
 // ---------- lorebook proposals (blocks Danny writes at the end of a reply) ----------
-const PROP_RE = /<(lorebook_entry|chat_edit|card_draft)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+const PROP_RE = /<(lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
 const DRAFT_FIELDS = ["name", "tags", "creator_notes", "scenario", "first_message", "description", "alternate_greetings"];
 
 function parseDraftBody(body) {
@@ -567,10 +577,53 @@ function parseDraftBody(body) {
   return fields;
 }
 
+function parseBookBody(body) {
+  const out = { name: "", description: "", mode: "replace", entries: [] };
+  let cur = null;
+  let buf = [];
+  const flush = () => {
+    const v = buf.join("\n").trim();
+    if (cur === "name") out.name = v.split("\n")[0].trim();
+    else if (cur === "description") out.description = v;
+    else if (cur && cur.entry) {
+      cur.entry.content = v;
+      if (cur.entry.title || cur.entry.content) out.entries.push(cur.entry);
+    }
+    buf = [];
+  };
+  for (const line of body.replace(/\r/g, "").split("\n")) {
+    let m = line.match(/^@@\s*mode\s+(\w+)/i);
+    if (m) {
+      flush();
+      cur = null;
+      out.mode = /append/i.test(m[1]) ? "append" : "replace";
+      continue;
+    }
+    m = line.match(/^@@\s*(name|description)\s*$/i);
+    if (m) {
+      flush();
+      cur = m[1].toLowerCase();
+      continue;
+    }
+    m = line.match(/^@@\s*entry\s+(.*)$/i);
+    if (m) {
+      flush();
+      const parts = m[1].split("|");
+      const title = (parts.shift() || "").trim();
+      const keys = parts.join("|").split(",").map((k) => k.trim()).filter(Boolean).slice(0, 30);
+      cur = { entry: { title, keys, content: "" } };
+      continue;
+    }
+    if (cur) buf.push(line);
+  }
+  flush();
+  return out;
+}
+
 function parseProposals(text) {
   const blocks = [];
   const src = String(text).replace(
-    /```[a-z]*\s*(<(?:lorebook_entry|chat_edit|card_draft)\b[\s\S]*?<\/(?:lorebook_entry|chat_edit|card_draft)>)\s*```/gi,
+    /```[a-z]*\s*(<(?:lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit)\b[\s\S]*?<\/(?:lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit)>)\s*```/gi,
     "$1",
   );
   const clean = src.replace(PROP_RE, (whole, tagName, attrs, body) => {
@@ -579,6 +632,35 @@ function parseProposals(text) {
       const fields = parseDraftBody(body);
       if (!Object.keys(fields).length) return whole;
       blocks.push({ kind: "draft", fields });
+      return "";
+    }
+    if (tag === "lorebook_draft") {
+      const book = parseBookBody(body);
+      if (!book.entries.length) return whole;
+      blocks.push({ kind: "book", book });
+      return "";
+    }
+    if (tag === "preset_edit") {
+      const pb = { kind: "preset", preset: "", block: "", note: "", content: "" };
+      const pm = attrs.match(/preset\s*=\s*["']([^"']*)["']/i);
+      if (pm) pb.preset = pm[1].trim();
+      let inC = false;
+      const cl = [];
+      for (const line of body.replace(/\r/g, "").split("\n")) {
+        if (inC) { cl.push(line); continue; }
+        const mm = line.match(/^\s*(block|note|content)\s*:\s?(.*)$/i);
+        if (!mm) continue;
+        const f = mm[1].toLowerCase();
+        if (f === "block") pb.block = mm[2].trim();
+        else if (f === "note") pb.note = mm[2].trim().slice(0, 200);
+        else {
+          inC = true;
+          if (mm[2].trim()) cl.push(mm[2]);
+        }
+      }
+      pb.content = cl.join("\n").trim();
+      if (!pb.block || !pb.content) return whole;
+      blocks.push(pb);
       return "";
     }
     const kind = tag === "chat_edit" ? "chat" : "lore";
@@ -667,6 +749,7 @@ export function setup(ctx) {
   let contBase = "";
   let draft = null;
   let variantOpen = false;
+  let draftTab = "card";
   let variantPick = "";
   let draftOpen = false;
   let draftConfirm = false;
@@ -697,6 +780,7 @@ export function setup(ctx) {
     fontSize: "medium",
     ctxWindow: 0,
     tightenPct: 30,
+    bookMaker: true,
   };
   const BASE_SETTINGS = JSON.parse(JSON.stringify(settings));
 
@@ -813,6 +897,10 @@ export function setup(ctx) {
   const mkCb = el("input");
   mkCb.type = "checkbox";
   mkRow.append(mkCb, el("span", "", "Allow card drafts"));
+  const bookRow = el("label", "cp-check");
+  const bookCb = el("input");
+  bookCb.type = "checkbox";
+  bookRow.append(bookCb, el("span", "", "Allow lorebook drafts"));
   const tplRow = el("label", "cp-check");
   const tplSelect = el("select", "cp-sel");
   tplSelect.style.width = "170px";
@@ -897,7 +985,7 @@ export function setup(ctx) {
     group("Context sent to Danny", cardRow, personaRow, loreRow, budgetRow, windowRow),
     group("Replies & voice", lenRow, voiceRow, voiceTa, voiceReset),
     group("Proposals", propRow, editRow),
-    group("Card maker", mkRow, tplRow, exRow, notesLabel, notesTa),
+    group("Card maker", mkRow, bookRow, tplRow, exRow, notesLabel, notesTa),
     group("Appearance", fontRow),
     promptDet,
     group(
@@ -945,7 +1033,7 @@ export function setup(ctx) {
   const sendBtn = el("button", "cp-send");
   const clipBtn = el("button", "cp-clip");
   clipBtn.innerHTML = svg(ICONS.paperclip, 18);
-  clipBtn.title = "Attach files, cards, personas or lorebooks";
+  clipBtn.title = "Attach files, cards, personas, lorebooks or presets";
   clipBtn.setAttribute("aria-label", "Attach files");
   const fileInput = el("input");
   fileInput.type = "file";
@@ -1080,6 +1168,7 @@ export function setup(ctx) {
     ["Character card", ICONS.idcard, () => openPicker("card")],
     ["Persona", ICONS.user, () => openPicker("persona")],
     ["Lorebook", ICONS.book, () => openPicker("lorebook")],
+    ["Preset", ICONS.presetIco, () => openPicker("preset")],
   ]) {
     const b = el("button", "cp-menuitem");
     const ic = el("span", "cp-ico");
@@ -1123,7 +1212,7 @@ export function setup(ctx) {
   pickModal.appendChild(pickCard);
   document.body.appendChild(pickModal);
 
-  const PICK_TITLES = { card: "Attach a character card", persona: "Attach a persona", lorebook: "Attach a lorebook" };
+  const PICK_TITLES = { card: "Attach a character card", persona: "Attach a persona", lorebook: "Attach a lorebook", preset: "Attach a preset" };
   const PICK_MAX_TOKENS = 15000;
   let pick = { what: "", step: "list", items: [], loading: false, error: "", detail: null, sel: new Set(), q: "", id: "" };
 
@@ -1149,15 +1238,18 @@ export function setup(ctx) {
   });
 
   async function openPicker(what) {
-    pick = { what, step: "list", items: [], loading: true, error: "", detail: null, sel: new Set(), q: "", id: "" };
+    pick = { what, step: "list", items: [], loading: true, error: "", detail: null, sel: new Set(), q: "", id: "", activeId: "" };
     pickSearch.value = "";
     pickModal.classList.add("open");
     renderPicker();
-    const r = await rpc({ type: what === "card" ? "card_list" : what === "persona" ? "persona_list" : "book_list" });
+    const r = await rpc({ type: what === "card" ? "card_list" : what === "persona" ? "persona_list" : what === "preset" ? "preset_list" : "book_list" });
     if (pick.what !== what) return;
     pick.loading = false;
     if (!r || !r.ok) pick.error = (r && r.error) || "Couldn't load the list.";
-    else pick.items = (what === "card" ? r.cards : what === "persona" ? r.personas : r.books) || [];
+    else {
+      pick.items = (what === "card" ? r.cards : what === "persona" ? r.personas : what === "preset" ? r.presets : r.books) || [];
+      pick.activeId = r.activeId || "";
+    }
     renderPicker();
   }
 
@@ -1195,7 +1287,7 @@ export function setup(ctx) {
     const detail = pick.step === "detail";
     pickTitle.textContent = detail && pick.detail ? pick.detail.name : PICK_TITLES[pick.what] || "";
     pickBack.style.display = detail ? "" : "none";
-    pickSearch.style.display = !detail || pick.what === "lorebook" ? "" : "none";
+    pickSearch.style.display = !detail || pick.what !== "persona" ? "" : "none";
     pickSearch.placeholder = detail ? "Search entries\u2026" : "Search\u2026";
     pickTools.replaceChildren();
     pickTools.style.display = "none";
@@ -1218,13 +1310,13 @@ export function setup(ctx) {
       if (!rows.length) {
         pickBody.appendChild(el("div", "cp-dim cp-pickmsg", pick.items.length ? "No matches." : "Nothing here yet."));
       }
-      const grid = el("div", "cp-grid" + (pick.what === "lorebook" ? " books" : ""));
+      const grid = el("div", "cp-grid" + (pick.what === "lorebook" || pick.what === "preset" ? " books" : ""));
       for (const it of rows) {
         const on = files.some((f) => f.src === `${pick.what}:${it.id}`);
         const tile = el("button", "cp-tile" + (on ? " on" : ""));
         tile.title = it.name;
         const pic = el("div", "cp-tilepic");
-        if (pick.what !== "lorebook") {
+        if (pick.what === "card" || pick.what === "persona") {
           const initial = (String(it.name).trim()[0] || "?").toUpperCase();
           pic.textContent = initial;
           const img = el("img");
@@ -1237,7 +1329,8 @@ export function setup(ctx) {
         let badge = null;
         if (on) badge = el("span", "cp-tilebadge on", "Attached \u2713");
         else if (pick.what === "persona" && it.addons) badge = el("span", "cp-tilebadge", `${it.addons} add-on${it.addons > 1 ? "s" : ""}`);
-        if (badge) (pick.what === "lorebook" ? tile : pic).appendChild(badge);
+        if (!badge && pick.what === "preset" && pick.activeId === it.id) badge = el("span", "cp-tilebadge", "Current");
+        if (badge) (pick.what === "card" || pick.what === "persona" ? pic : tile).appendChild(badge);
         tile.append(pic, el("span", "cp-tilename", it.name));
         tile.addEventListener("click", () => {
           if (pick.what === "card") ctx.sendToBackend({ type: "attach_add", what: "card", id: it.id });
@@ -1302,7 +1395,7 @@ export function setup(ctx) {
     pickFoot.replaceChildren();
     const info = el("span", total > PICK_MAX_TOKENS ? "cp-card-err" : "cp-dim");
     info.textContent =
-      (isPersona ? `${picked.length} add-on${picked.length === 1 ? "" : "s"}` : `${picked.length} of ${(d.entries || []).length} entries`) +
+      (isPersona ? `${picked.length} add-on${picked.length === 1 ? "" : "s"}` : `${picked.length} of ${(d.entries || []).length} ${pick.what === "preset" ? "blocks" : "entries"}`) +
       ` \u00B7 ~${fmt(total)} tokens` +
       (total > PICK_MAX_TOKENS ? ` \u00B7 over ~${fmt(PICK_MAX_TOKENS)}, the end gets trimmed` : "");
     const go = el("button", "cp-btn primary", "Attach");
@@ -1311,7 +1404,7 @@ export function setup(ctx) {
       ctx.sendToBackend(
         isPersona
           ? { type: "attach_add", what: "persona", id: pick.id, addonIds: [...pick.sel] }
-          : { type: "attach_add", what: "lorebook", id: pick.id, entryIds: [...pick.sel] },
+          : { type: "attach_add", what: pick.what, id: pick.id, entryIds: [...pick.sel] },
       );
       pick.step = "list";
       pick.detail = null;
@@ -1430,8 +1523,190 @@ export function setup(ctx) {
     return card;
   }
 
+  function requestBookDraft(more) {
+    if (busy) return;
+    if (draftOpen && !(full && fullBoth)) setDraftOpen(false);
+    if (ctxOpen && !(full && fullBoth)) setCtxOpen(false);
+    const has = draft && draft.book && draft.book.entries.length;
+    const text = more
+      ? "Add about 10 more entries to the lorebook draft that fit what we've discussed. Don't repeat the existing ones."
+      : has
+        ? "Redo the lorebook draft from what we've discussed, updating it."
+        : "Draft a lorebook from everything we've discussed.";
+    if (history.length === 0) autoNameSession(text);
+    const prior = history.slice();
+    history.push({ role: "user", content: text });
+    saveHistory();
+    generate(text, prior, false, "book");
+  }
+
+  function bookSend() {
+    ctx.sendToBackend({ type: "book_edit", book: draft.book });
+  }
+
+  function renderBookPanel() {
+    if (!draft) draft = { fields: {}, created: null, base: null, book: null };
+    if (!draft.book) draft.book = { name: "", description: "", entries: [], created: null };
+    const bk = draft.book;
+
+    if (bk.created) {
+      const done = el("div", "cp-empty");
+      const ico = el("span", "cp-ico");
+      ico.innerHTML = svg(ICONS.book, 30);
+      const err = el("div", "cp-card-err");
+      err.style.display = "none";
+      const undo = textBtn("Undo (delete the lorebook)", false, async () => {
+        undo.disabled = true;
+        const r = await rpc({ type: "book_undo", id: bk.created.id });
+        if (!r || !r.ok) {
+          undo.disabled = false;
+          err.textContent = "Couldn't undo: " + ((r && r.error) || "unknown error");
+          err.style.display = "";
+        }
+      });
+      done.append(
+        ico,
+        el("div", "cp-empty-title", `Created \u201C${bk.created.name}\u201D`),
+        el(
+          "div",
+          "cp-empty-hint",
+          `${bk.created.count} entries. Attach it to a character or chat from Lumiverse's World Book panel, or switch it on globally from there.`,
+        ),
+        textBtn("Start a new draft", true, () => ctx.sendToBackend({ type: "book_clear" })),
+        undo,
+        err,
+      );
+      draftView.appendChild(done);
+      return;
+    }
+
+    if (!bk.entries.length && !bk.name) {
+      const empty = el("div", "cp-empty");
+      const ico = el("span", "cp-ico");
+      ico.innerHTML = svg(ICONS.book, 30);
+      empty.append(
+        ico,
+        el("div", "cp-empty-title", "No lorebook draft yet"),
+        el("div", "cp-empty-hint", "Chat about your world, then draft a lorebook. Every entry shows up here so you can edit it before creating the book."),
+        textBtn("Draft a lorebook from this chat", true, () => requestBookDraft(false)),
+      );
+      draftView.appendChild(empty);
+      return;
+    }
+
+    const nameIn = el("input", "cp-field");
+    nameIn.placeholder = "Lorebook name";
+    nameIn.value = bk.name;
+    nameIn.addEventListener("change", () => { bk.name = nameIn.value; bookSend(); });
+    const descIn = el("input", "cp-field");
+    descIn.placeholder = "Short description (optional)";
+    descIn.value = bk.description;
+    descIn.addEventListener("change", () => { bk.description = descIn.value; bookSend(); });
+    draftView.append(nameIn, descIn);
+
+    const totalEl = el("span", "cp-dim");
+    const upTotal = () => {
+      const tok = bk.entries.reduce((a, e) => a + est(e.title + "\n" + e.keys.join(", ") + "\n" + e.content), 0);
+      totalEl.textContent = `${bk.entries.length} entr${bk.entries.length === 1 ? "y" : "ies"} \u00B7 ~${fmt(tok)} tokens`;
+    };
+
+    const list = el("div", "cp-bentries");
+    bk.entries.forEach((e, idx) => {
+      const box = el("div", "cp-bentry");
+      const top = el("div", "cp-row");
+      const ti = el("input", "cp-field");
+      ti.value = e.title;
+      ti.placeholder = "Entry title";
+      ti.addEventListener("change", () => { e.title = ti.value; bookSend(); upTotal(); });
+      const rm = actBtn(ICONS.trash, "Remove entry", () => {
+        bk.entries.splice(idx, 1);
+        bookSend();
+        renderDraftView();
+      });
+      top.append(ti, rm);
+      const ki = el("input", "cp-field");
+      ki.value = e.keys.join(", ");
+      ki.placeholder = "keys, separated by commas";
+      ki.addEventListener("change", () => {
+        e.keys = ki.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 30);
+        bookSend();
+        upTotal();
+      });
+      const ta = el("textarea", "cp-edit");
+      ta.value = e.content;
+      ta.style.minHeight = "70px";
+      const fit = () => {
+        ta.style.height = "auto";
+        ta.style.height = Math.min(ta.scrollHeight + 2, Math.round(window.innerHeight * 0.5)) + "px";
+      };
+      ta.addEventListener("input", () => { e.content = ta.value; fit(); upTotal(); });
+      ta.addEventListener("change", () => { e.content = ta.value; bookSend(); });
+      box.append(top, ki, ta);
+      list.appendChild(box);
+      requestAnimationFrame(fit);
+    });
+    draftView.appendChild(list);
+
+    const tools = el("div", "cp-card-actions");
+    tools.append(
+      textBtn("Add entry", false, () => {
+        bk.entries.push({ id: "n" + Date.now().toString(36), title: "", keys: [], content: "" });
+        bookSend();
+        renderDraftView();
+      }),
+      textBtn("More entries from Danny", false, () => requestBookDraft(true)),
+    );
+    draftView.appendChild(tools);
+
+    const act = el("label", "cp-check");
+    const actCb = el("input");
+    actCb.type = "checkbox";
+    act.append(actCb, el("span", "", "Also switch it on globally (all chats)"));
+    const err = el("div", "cp-card-err");
+    err.style.display = "none";
+    const foot = el("div", "cp-card-actions");
+    let clearArmed = false;
+    const create = textBtn("Create lorebook", true, async () => {
+      create.disabled = true;
+      err.style.display = "none";
+      const r = await rpc({ type: "book_create", activate: actCb.checked });
+      if (!r || !r.ok) {
+        create.disabled = false;
+        err.textContent = "Couldn't create it: " + ((r && r.error) || "unknown error");
+        err.style.display = "";
+      }
+    });
+    const clear = textBtn("Clear draft", false, () => {
+      if (!clearArmed) {
+        clearArmed = true;
+        clear.textContent = "Click again to clear";
+        setTimeout(() => { clearArmed = false; clear.textContent = "Clear draft"; }, 4000);
+        return;
+      }
+      ctx.sendToBackend({ type: "book_clear" });
+    });
+    foot.append(create, clear);
+    draftView.append(totalEl, act, foot, err);
+    upTotal();
+  }
+
   function renderDraftView() {
     draftView.replaceChildren();
+    if (settings.bookMaker !== false) {
+      const tabs = el("div", "cp-tabs");
+      for (const [id, label] of [["card", "Card"], ["book", "Lorebook"]]) {
+        const b = el("button", "cp-tab" + (draftTab === id ? " on" : ""), label);
+        b.addEventListener("click", () => { draftTab = id; renderDraftView(); });
+        tabs.appendChild(b);
+      }
+      draftView.appendChild(tabs);
+    } else {
+      draftTab = "card";
+    }
+    if (draftTab === "book") {
+      renderBookPanel();
+      return;
+    }
     const f = (draft && draft.fields) || {};
     const created = draft && draft.created;
 
@@ -2359,6 +2634,7 @@ export function setup(ctx) {
     propCb.checked = settings.proposals !== false;
     editCb.checked = settings.chatEdits !== false;
     mkCb.checked = settings.cardMaker !== false;
+    bookCb.checked = settings.bookMaker !== false;
     tplSelect.value = settings.cardTemplate || "oc";
     renderExampleSelect();
     notesTa.value = settings.cardNotes || "";
@@ -2434,6 +2710,7 @@ export function setup(ctx) {
   propCb.addEventListener("change", () => { settings.proposals = propCb.checked; saveSettings(); });
   editCb.addEventListener("change", () => { settings.chatEdits = editCb.checked; saveSettings(); });
   mkCb.addEventListener("change", () => { settings.cardMaker = mkCb.checked; saveSettings(); updateCardBtn(); });
+  bookCb.addEventListener("change", () => { settings.bookMaker = bookCb.checked; saveSettings(); renderDraftView(); });
   tplSelect.addEventListener("change", () => { settings.cardTemplate = tplSelect.value; saveSettings(); renderExampleSelect(); });
   exSelect.addEventListener("change", () => {
     settings.cardExamples = { ...(settings.cardExamples || {}), [settings.cardTemplate || "oc"]: exSelect.value };
@@ -2894,8 +3171,148 @@ export function setup(ctx) {
     return card;
   }
 
+  function buildBookChip(block) {
+    const card = el("div", "cp-card");
+    const n = block.book.entries.length;
+    card.appendChild(el("div", "cp-card-head", block.book.mode === "append" ? "Lorebook draft: entries added" : "Lorebook draft updated"));
+    card.appendChild(el("div", "cp-card-keys", `${n} entr${n === 1 ? "y" : "ies"}${block.book.name ? " \u00B7 " + block.book.name : ""}`));
+    const row = el("div", "cp-card-actions");
+    row.appendChild(
+      textBtn("Open lorebook draft", true, () => {
+        draftTab = "book";
+        setDraftOpen(true);
+        renderDraftView();
+      }),
+    );
+    card.appendChild(row);
+    return card;
+  }
+
+  function ensurePresetBase(i, k, block) {
+    const key = `${currentKey}|${i}|${k}`;
+    if (lookups.has(key) || lookupErr.has(key)) return;
+    lookups.add(key);
+    const keyAtStart = currentKey;
+    const msgRef = history[i];
+    rpc({ type: "preset_lookup", preset: block.preset, block: block.block }).then((r) => {
+      lookups.delete(key);
+      if (currentKey !== keyAtStart || history[i] !== msgRef) return;
+      if (r && r.ok) {
+        setProp(i, k, { presetId: r.presetId, presetName: r.presetName, blockId: r.blockId, blockName: r.blockName, before: r.before });
+      } else {
+        lookupErr.set(key, (r && r.error) || "unknown error");
+        renderHistory();
+      }
+    });
+  }
+
+  function openPresetConfirm(card, area, i, k, st, content) {
+    area.style.display = "none";
+    const box = el("div", "cp-confirm");
+    box.appendChild(
+      el(
+        "div",
+        "",
+        `This changes the block \u201C${st.blockName}\u201D in the preset \u201C${st.presetName}\u201D, for every chat that uses it. Or apply it to a copy (\u201C${st.presetName} (Copilot edit)\u201D) and leave your original alone. You can undo either way.`,
+      ),
+    );
+    const msg = el("div", "cp-card-err");
+    msg.style.display = "none";
+    const row = el("div", "cp-card-actions");
+    const buttons = [];
+    const run = async (copy) => {
+      buttons.forEach((b) => { b.disabled = true; });
+      const r = await rpc({ type: "preset_apply", presetId: st.presetId, blockId: st.blockId, content, base: st.before, copy });
+      if (r && r.ok) {
+        setProp(i, k, { status: "approved", applied: { presetId: r.presetId, presetName: r.presetName, copy: r.copy, prev: r.prev } });
+      } else {
+        buttons.forEach((b) => { b.disabled = false; });
+        msg.textContent = "Couldn't apply: " + ((r && r.error) || "unknown error");
+        msg.style.display = "";
+      }
+    };
+    const cancel = textBtn("Cancel", false, () => { box.remove(); area.style.display = ""; });
+    const onPreset = textBtn("Apply to preset", true, () => run(false));
+    const onCopy = textBtn("Apply to a copy", false, () => run(true));
+    buttons.push(cancel, onPreset, onCopy);
+    row.append(onPreset, onCopy, cancel);
+    box.append(msg, row);
+    card.appendChild(box);
+  }
+
+  function buildPresetCard(i, k, block) {
+    const m = history[i];
+    const st = (Array.isArray(m.props) && m.props[k]) || { status: "pending" };
+    const content = st.edit && st.edit.content ? st.edit.content : block.content;
+    const key = `${currentKey}|${i}|${k}`;
+    const hasBase = typeof st.before === "string";
+    const card = el("div", "cp-card " + st.status);
+
+    const tag = { approved: "applied", rejected: "rejected", undone: "undone" }[st.status];
+    card.appendChild(el("div", "cp-card-head", tag ? `Edit preset block \u00B7 ${tag}` : "Edit preset block"));
+    card.appendChild(el("div", "cp-card-title", `${st.presetName || block.preset || "Preset"} \u203A ${st.blockName || block.block}`));
+    if (block.note) card.appendChild(el("div", "cp-card-keys", block.note));
+
+    if (hasBase) {
+      const view = el("div");
+      let showDiff = true;
+      const toggle = textBtn("Show new text", false, () => {
+        showDiff = !showDiff;
+        draw();
+      });
+      toggle.style.cssText = "height:22px;padding:0 8px;font-size:11px;align-self:flex-start;";
+      const draw = () => {
+        view.replaceChildren(showDiff ? diffEl(st.before, content) : plainEl(content));
+        toggle.textContent = showDiff ? "Show new text" : "Show changes";
+      };
+      draw();
+      card.append(view, toggle);
+    } else if (lookupErr.has(key)) {
+      card.appendChild(el("div", "cp-card-err", "Couldn't load that block: " + lookupErr.get(key)));
+      card.appendChild(textBtn("Try again", false, () => { lookupErr.delete(key); renderHistory(); }));
+    } else {
+      card.appendChild(el("div", "cp-dim", "Loading the current block\u2026"));
+      if (st.status === "pending") ensurePresetBase(i, k, block);
+    }
+
+    const area = el("div", "cp-card-actions");
+    const err = el("div", "cp-card-err");
+    err.style.display = "none";
+
+    if (st.status === "pending") {
+      const approve = textBtn("Approve", true, () => openPresetConfirm(card, area, i, k, st, content));
+      approve.disabled = !hasBase;
+      area.append(
+        approve,
+        textBtn("Edit", false, () => startChatCardEdit(card, i, k, content)),
+        textBtn("Reject", false, () => setProp(i, k, { status: "rejected" })),
+      );
+    } else if (st.status === "approved") {
+      const ap = st.applied || {};
+      area.appendChild(el("span", "cp-dim", ap.copy ? `Applied to the copy \u201C${ap.presetName}\u201D` : "Applied to the preset"));
+      const undo = textBtn("Undo", false, async () => {
+        undo.disabled = true;
+        const r = await rpc({ type: "preset_apply", presetId: ap.presetId, blockId: st.blockId, content: ap.prev, copy: false });
+        if (r && r.ok) {
+          setProp(i, k, { status: "undone" });
+        } else {
+          undo.disabled = false;
+          err.textContent = "Couldn't undo: " + ((r && r.error) || "unknown error");
+          err.style.display = "";
+        }
+      });
+      area.appendChild(undo);
+    } else {
+      area.appendChild(textBtn("Restore", false, () => setProp(i, k, { status: "pending" })));
+    }
+    card.append(area, err);
+    return card;
+  }
+
   function buildCard(i, k, block) {
     if (block.kind === "draft") return buildDraftChip(block);
+    if (block.kind === "book") return buildBookChip(block);
+    if (block.kind === "preset") return buildPresetCard(i, k, block);
     if (block.kind === "chat") return buildChatCard(i, k, block);
     const m = history[i];
     const st = (Array.isArray(m.props) && m.props[k]) || { status: "pending" };
@@ -3038,7 +3455,7 @@ export function setup(ctx) {
     if (!currentBubble) return;
     const p = parseProposals(contBase ? joinContinuation(contBase, assistantText) : assistantText);
     let t = p.text;
-    const open = t.search(/<(lorebook_entry|chat_edit|card_draft)\b/i);
+    const open = t.search(/<(lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit)\b/i);
     if (open >= 0) t = t.slice(0, open).trimEnd();
     currentBubble.innerHTML =
       renderMarkdown(t) + (open >= 0 ? '<p class="cp-dim">drafting a proposal…</p>' : "");
@@ -3079,7 +3496,7 @@ export function setup(ctx) {
     paintStream();
   }
 
-  function generate(text, prior, cont, cardForce) {
+  function generate(text, prior, cont, force) {
     sendKey = currentKey;
     sendChat = activeChatId;
     assistantText = "";
@@ -3103,7 +3520,7 @@ export function setup(ctx) {
     }
     log.scrollTop = log.scrollHeight;
     lastTokenAt = Date.now();
-    ctx.sendToBackend({ type: "send", reqId, text, history: prior.slice(-200), cardForce: !!cardForce, cont: !!cont });
+    ctx.sendToBackend({ type: "send", reqId, text, history: prior.slice(-200), cardForce: force === true || force === "card", bookForce: force === "book", cont: !!cont });
   }
 
   const CONTINUE_PROMPT =
@@ -3140,6 +3557,7 @@ export function setup(ctx) {
       }
       for (const b of parseProposals(finalText).blocks) {
         if (b.kind === "draft") ctx.sendToBackend({ type: "draft_merge", fields: b.fields });
+        if (b.kind === "book") ctx.sendToBackend({ type: "book_merge", book: b.book });
       }
     }
     contIdx = -1;
@@ -3282,6 +3700,11 @@ export function setup(ctx) {
       case "card_created":
       case "card_undone":
       case "card_list":
+      case "book_created":
+      case "book_undone":
+      case "preset_list":
+      case "preset_lookup":
+      case "preset_apply":
       case "persona_list":
       case "attach_info":
       case "book_list": {

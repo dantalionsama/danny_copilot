@@ -27,8 +27,14 @@ The paperclip opens a menu:
 - **Character card:** pick from your library, sent to Danny as the card's JSON
 - **Persona:** pick a persona and choose which of its add-ons to send along with it
 - **Lorebook:** pick a lorebook, then choose which entries to send, or send them all
+- **Preset:** pick a preset (your current one is at the top), then choose which prompt blocks to send. Sampler parameters and the block order go along as text
 
 Pickers are searchable galleries with avatars. Attachments are kept per session, can be switched on or off without removing them, and show up in the context viewer under **Attached**. Attaching the same thing again replaces the old version.
+
+**Lorebook maker**
+- Ask Danny to create a new lorebook. The draft appears in the **Lorebook** tab of the draft panel, where you can edit the name, every entry's title, keys and text, add or remove entries, or ask Danny for more
+- **Create lorebook** makes a real lorebook with all the entries (you can switch it on globally at the same time) and can be undone
+- Attach the new lorebook to a character or chat from Lumiverse's World Book panel
 
 **Character card maker**
 - Ask Danny to draft a card from your chat. The draft appears in the Card panel, where you can edit it before creating the card (with undo)
@@ -36,6 +42,7 @@ Pickers are searchable galleries with avatars. Attachments are kept per session,
 - **Variants:** start from any card in your library, or one you just made, and tell Danny what to change. The base card is the only reference, so the rest of the card stays as it was
 
 **Changes you approve**
+- **Preset edits:** with a preset attached, ask for a change to one of its blocks. You review a diff and choose **Apply to preset** or **Apply to a copy** (it leaves your original untouched), with undo
 - **Lorebook proposals:** ask for a new or updated entry and approve it from a card. Pick the target lorebook (the one attached to the character, or any of yours), with undo
 - **Chat edits:** ask for a fix to a numbered chat message and review a word-level diff before applying. Undo refuses to overwrite anything you've edited since
 
@@ -61,7 +68,8 @@ A **Copilot** tab appears in the sidebar.
 | `chats`, `chat_mutation` | Reading the active chat, and applying chat edits you approve |
 | `characters` | Reading character cards and their attached lorebooks, and creating cards you approve |
 | `personas` | Reading your personas and their add-ons |
-| `world_books` | Reading lorebooks you attach, and creating or updating entries you approve |
+| `world_books` | Reading lorebooks you attach, and creating lorebooks and entries you approve |
+| `presets` | Reading presets you attach, and applying block edits you approve |
 
 Your Copilot history, settings and attachments are stored per user by Lumiverse. Chat context and attachments only go to the connection you choose.
 
@@ -72,7 +80,8 @@ Your Copilot history, settings and attachments are stored per user by Lumiverse.
 - The lorebook uses Lumiverse's own activation rules, so it matches what a normal generation would trigger.
 - Each attached card, persona or lorebook is trimmed at around 15k tokens, and there's a cap on how much text one session can hold.
 - Global persona add-ons aren't supported yet. Only a persona's own add-ons can be attached.
-- Lorebook and chat-edit proposals can be switched off in the settings (⚙).
+- Lorebook, chat-edit, card and lorebook-draft features can each be switched off in the settings (⚙).
+- Presets are optional: if you don't approve the `presets` permission, everything else keeps working.
 
 ## Credits
 
