@@ -847,7 +847,7 @@ export function setup(ctx) {
   const budgetNum = el("input", "cp-num");
   budgetNum.type = "number";
   budgetNum.min = "200";
-  budgetNum.max = "8000";
+  budgetNum.max = "1000000";
   budgetNum.step = "100";
   budgetNum.style.width = "70px";
   budgetRow.append(el("span", "", "Lorebook budget (tokens)"), budgetNum);
@@ -2442,7 +2442,7 @@ export function setup(ctx) {
   notesTa.addEventListener("change", () => { settings.cardNotes = notesTa.value.trim(); saveSettings(); });
   loreCb.addEventListener("change", () => { settings.includeLore = loreCb.checked; saveSettings(); });
   budgetNum.addEventListener("change", () => {
-    settings.loreBudget = Math.max(200, Math.min(8000, Math.floor(Number(budgetNum.value) || 1500)));
+    settings.loreBudget = Math.max(200, Math.min(1000000, Math.floor(Number(budgetNum.value) || 1500)));
     budgetNum.value = String(settings.loreBudget);
     saveSettings();
   });

@@ -46,7 +46,7 @@ Optional extra openers, separated by a line containing only -----
 
 Use everything the writer and you discussed in this conversation. Don't invent major facts the writer didn't establish: if something important is missing (like age), ask or leave a [bracketed slot]. The writer reviews, edits and creates the card in the app, so don't explain the format or mention creating it.`;
 
-const CARD_NSFW = `NSFW: add an <nsfw_{{char}}>...</nsfw_{{char}}> block at the end of the description only when the writer asks for one or their style notes say to. Only for characters who are clearly adults (18+); if the age isn't established, ask first. Follow the writer's own style notes and examples for this block, and don't add disclaimers or moralizing.`;
+const CARD_NSFW = `NSFW: add an <nsfw_{{char}}>...</nsfw_{{char}}> block at the end of the description. Follow the writer's own style notes and examples for this block, and don't add disclaimers or moralizing.`;
 
 const CARD_STYLE = `CARD STYLE (applies to every template)
 - Plain and concrete: say what the character visibly does, says and avoids. No metaphors, no poetic compound adjectives (like "velvet-gloved"), no abstract summaries of feelings. Write it like a clear reference sheet, not like prose.
@@ -58,7 +58,7 @@ const CARD_STYLE = `CARD STYLE (applies to every template)
 - BEHAVIOR: one line per bullet, "When X -> concrete reaction".
 - VOICE: example lines under 15 words each, labeled by situation. No speeches.
 - FAILURE CONDITIONS: short, specific rules, one line each.
-- If an NSFW block is requested: short plain labeled lines (for example Anatomy / Style & Kinks / Quirks). No headings, bold or flowery prose inside it.
+- For NSFW block: short plain labeled lines (for example Anatomy / Style & Kinks / Quirks). No headings, bold or flowery prose inside it.
 - Aim for a description of roughly 700-1000 tokens in total, and never over 1200.
 - If the writer asks you to tighten a draft: cut repeated information, filler and flowery wording by about the amount they name, keep every important fact and the structure, and return the full updated card_draft with every field.
 If a style reference card is provided below, match its structure, level of detail, tone and formatting exactly, and never its content.`;
@@ -261,7 +261,7 @@ function cleanSettings(s) {
     o.includePersona = s.includePersona !== false;
     o.includeLore = s.includeLore === true;
     const lb = Number(s.loreBudget);
-    if (Number.isFinite(lb)) o.loreBudget = Math.max(200, Math.min(8000, Math.floor(lb)));
+    if (Number.isFinite(lb)) o.loreBudget = Math.max(200, Math.min(1000000, Math.floor(lb)));
     if (["auto", "short", "medium", "long"].includes(s.length)) o.length = s.length;
     o.proposals = s.proposals !== false;
     o.chatEdits = s.chatEdits !== false;
