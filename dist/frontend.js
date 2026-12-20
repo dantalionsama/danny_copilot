@@ -1213,7 +1213,7 @@ export function setup(ctx) {
   document.body.appendChild(pickModal);
 
   const PICK_TITLES = { card: "Attach a character card", persona: "Attach a persona", lorebook: "Attach a lorebook", preset: "Attach a preset" };
-  const PICK_MAX_TOKENS = 15000;
+  const PICK_MAX_TOKENS = 1000000;
   let pick = { what: "", step: "list", items: [], loading: false, error: "", detail: null, sel: new Set(), q: "", id: "" };
 
   function closePicker() {
