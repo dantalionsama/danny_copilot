@@ -38,7 +38,9 @@ Content.
 Rules:
 - Entry content: plain facts in 1-5 short sentences or lines. No purple prose, no metaphors, no markdown headings. Every fact lives in exactly one entry; never restate one entry inside another.
 - Keys: 2-6 words or short phrases that would really appear in the roleplay (names, nicknames, places, terms), lowercase.
-- Aim for 8-20 entries unless the writer says otherwise, and at most 30 per reply.
+- Aim for 8-20 entries unless the writer says otherwise, and at most 30 per reply (up to 60 if the writer asks for that many).
+- Activation settings are optional. Right after an @@entry line you may add "@@settings key=value, key=value" and "@@why one short reason". List only settings you change from the defaults, and leave everything else alone unless a setting clearly helps. Available settings: constant (true = always sent, no keys needed; use for a few short essentials only, since it costs tokens every message), secondary (semicolon-separated extra keys; the entry only fires when one of these also appears), position (before | after | depth), depth (with position=depth), role (system | user | assistant, with position=depth), order (default 100, lower comes earlier), priority (default 10, higher wins when the budget is tight), probability (0-100, default 100; only for optional flavor), scan_depth (how many recent messages to scan for keys), prevent_recursion (true = this entry's text can't trigger other entries; use for entries that name many other keys), exclude_recursion (true = this entry can only be triggered by the chat, not by other entries' text), delay_until_recursion (true = only fires when another entry's text triggers it; use for deep lore), sticky / cooldown / delay (turns).
+- Settings advice: most entries need none. Raise priority for essentials. Use sticky 2-4 for things that should stay in scene after they are mentioned. Keep probability at 100 unless an entry is truly optional.
 - If the writer asks for MORE entries, write only the new entries and add the line "@@mode append" first inside the block. Otherwise the block replaces the whole draft.
 - Write one short reply first, then the block. Don't describe the entries twice.`;
 
@@ -556,7 +558,8 @@ const filesCache = new Map();
 const filesPath = (key, sid) => `copilot_files_${san(key)}_${san(sid)}.json`;
 const MAX_FILES = 12;
 const MAX_IMAGES = 6;
-const MAX_TEXT_TOTAL = 300000;
+const MAX_TEXT_TOTAL = 3000000;
+const MAX_ITEM_CHARS = 1000000;
 const newId = () => "f" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const estImg = (w, h) => Math.min(1600, Math.ceil((w * h) / 750));
 
@@ -567,7 +570,7 @@ function cleanShelf(raw) {
     const base = { id: san(x.id).slice(0, 40), name: clip(x.name, 120) || "file", on: x.on !== false };
     if (typeof x.src === "string" && x.src) base.src = x.src.slice(0, 80);
     if (x.kind === "text" && typeof x.text === "string") {
-      items.push({ ...base, kind: "text", text: x.text.slice(0, 60000), truncated: x.truncated === true });
+      items.push({ ...base, kind: "text", text: x.text.slice(0, MAX_ITEM_CHARS), truncated: x.truncated === true });
     } else if (x.kind === "image" && typeof x.data === "string" && typeof x.thumb === "string") {
       const w = Math.floor(Number(x.w));
       const h = Math.floor(Number(x.h));
@@ -685,6 +688,64 @@ function emptyDraft() {
   return { fields, created: null, base: null, book: { name: "", description: "", entries: [], created: null } };
 }
 
+const ES_DEFAULTS = {
+  constant: false, secondary: [], position: 0, depth: 4, role: "system", order: 100, priority: 10, probability: 100,
+  scanDepth: null, preventRecursion: false, excludeRecursion: false, delayUntilRecursion: false, sticky: 0, cooldown: 0, delay: 0,
+};
+
+function cleanEntrySettings(raw) {
+  const o = JSON.parse(JSON.stringify(ES_DEFAULTS));
+  if (!raw || typeof raw !== "object") return o;
+  const bool = (v) => v === true || (typeof v === "string" && /^(true|yes|on|1)$/i.test(v.trim()));
+  const num = (v, lo, hi, d) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : d;
+  };
+  o.constant = bool(raw.constant);
+  const sec = Array.isArray(raw.secondary) ? raw.secondary : typeof raw.secondary === "string" ? raw.secondary.split(/[;,]/) : [];
+  o.secondary = sec.map((x) => clip(String(x).trim(), 100)).filter(Boolean).slice(0, 30);
+  let pos = raw.position;
+  if (typeof pos === "string") {
+    const p = pos.trim().toLowerCase();
+    pos = p === "before" ? 0 : p === "after" ? 1 : p === "depth" || p === "at depth" ? 4 : Number(p);
+  }
+  o.position = [0, 1, 4].includes(Number(pos)) ? Number(pos) : 0;
+  o.depth = num(raw.depth, 0, 100, 4);
+  const role = String(raw.role || "").toLowerCase();
+  o.role = ["system", "user", "assistant"].includes(role) ? role : "system";
+  o.order = num(raw.order, 0, 10000, 100);
+  o.priority = num(raw.priority, 0, 1000, 10);
+  o.probability = num(raw.probability, 0, 100, 100);
+  const sd = Number(raw.scanDepth);
+  o.scanDepth = raw.scanDepth == null || raw.scanDepth === "" || !Number.isFinite(sd) ? null : Math.max(0, Math.min(100, Math.round(sd)));
+  o.preventRecursion = bool(raw.preventRecursion);
+  o.excludeRecursion = bool(raw.excludeRecursion);
+  o.delayUntilRecursion = bool(raw.delayUntilRecursion);
+  o.sticky = num(raw.sticky, 0, 1000, 0);
+  o.cooldown = num(raw.cooldown, 0, 1000, 0);
+  o.delay = num(raw.delay, 0, 1000, 0);
+  return o;
+}
+
+// only the settings that differ from the defaults, in the same words Danny uses
+function settingsLine(st) {
+  const names = {
+    constant: "constant", secondary: "secondary", position: "position", depth: "depth", role: "role", order: "order",
+    priority: "priority", probability: "probability", scanDepth: "scan_depth", preventRecursion: "prevent_recursion",
+    excludeRecursion: "exclude_recursion", delayUntilRecursion: "delay_until_recursion", sticky: "sticky", cooldown: "cooldown", delay: "delay",
+  };
+  const parts = [];
+  for (const k of Object.keys(names)) {
+    if (JSON.stringify(st[k]) === JSON.stringify(ES_DEFAULTS[k])) continue;
+    if ((k === "depth" || k === "role") && st.position !== 4) continue;
+    let v = st[k];
+    if (k === "secondary") v = v.join(";");
+    else if (k === "position") v = v === 1 ? "after" : v === 4 ? "depth" : "before";
+    parts.push(`${names[k]}=${v}`);
+  }
+  return parts.join(", ");
+}
+
 function cleanBook(raw) {
   const out = { name: "", description: "", entries: [], created: null };
   if (!raw || typeof raw !== "object") return out;
@@ -693,7 +754,10 @@ function cleanBook(raw) {
   for (const e of (Array.isArray(raw.entries) ? raw.entries : []).slice(0, 300)) {
     if (!e || typeof e !== "object") continue;
     const keys = (Array.isArray(e.keys) ? e.keys : []).map((k) => clip(String(k).trim(), 100)).filter(Boolean).slice(0, 30);
-    out.entries.push({ id: san(e.id || "").slice(0, 40) || newId(), title: clip(e.title, 200), keys, content: clip(e.content, 12000) });
+    out.entries.push({
+      id: san(e.id || "").slice(0, 40) || newId(), title: clip(e.title, 200), keys, content: clip(e.content, 12000),
+      settings: cleanEntrySettings(e.settings), why: clip(e.why, 300),
+    });
   }
   const c = raw.created;
   if (c && typeof c.id === "string") out.created = { id: c.id.slice(0, 100), name: clip(c.name, 200), count: Number(c.count) || 0 };
@@ -702,7 +766,10 @@ function cleanBook(raw) {
 
 function bookDraftText(b) {
   const lines = [`@@name\n${b.name}`, `@@description\n${b.description}`];
-  for (const e of b.entries) lines.push(`@@entry ${e.title} | ${e.keys.join(", ")}\n${e.content}`);
+  for (const e of b.entries) {
+    const sl = settingsLine(e.settings || ES_DEFAULTS);
+    lines.push(`@@entry ${e.title} | ${e.keys.join(", ")}${sl ? `\n@@settings ${sl}` : ""}${e.why ? `\n@@why ${e.why}` : ""}\n${e.content}`);
+  }
   return lines.join("\n");
 }
 
@@ -1810,12 +1877,12 @@ spindle.onFrontendMessage(async (payload, userId) => {
           const raw = String(payload.text || "");
           const textTotal = shelf.items.filter((x) => x.kind === "text").reduce((a, x) => a + x.text.length, 0);
           if (!raw.trim()) error = "That file is empty.";
-          else if (textTotal + Math.min(raw.length, 60000) > MAX_TEXT_TOTAL) {
+          else if (textTotal + Math.min(raw.length, MAX_ITEM_CHARS) > MAX_TEXT_TOTAL) {
             error = "That would be too much text for one session. Remove a file first.";
           } else {
             shelf.items.push({
               id: newId(), kind: "text", name, on: true,
-              text: raw.slice(0, 60000), truncated: raw.length > 60000,
+              text: raw.slice(0, MAX_ITEM_CHARS), truncated: raw.length > MAX_ITEM_CHARS,
             });
           }
         }
@@ -2047,7 +2114,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
       try {
         const d = await activeDraft(userId);
         const src = payload.book && typeof payload.book === "object" ? payload.book : {};
-        const incoming = cleanBook({ ...src, entries: (Array.isArray(src.entries) ? src.entries : []).slice(0, 30).map((e) => ({ ...e, id: "" })) });
+        const incoming = cleanBook({ ...src, entries: (Array.isArray(src.entries) ? src.entries : []).slice(0, 60).map((e) => ({ ...e, id: "" })) });
         if (payload.book && payload.book.mode === "append") {
           d.book.entries = d.book.entries.concat(incoming.entries).slice(0, 300);
         } else if (incoming.entries.length) {
@@ -2105,11 +2172,21 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const book = await spindle.world_books.create({ name, description: b.description || "" }, userId);
         madeId = book.id;
         for (const e of entries) {
-          await spindle.world_books.entries.create(
-            book.id,
-            { key: e.keys, content: e.content, comment: e.title || "Untitled entry", disabled: false },
-            userId,
-          );
+          const st = e.settings || cleanEntrySettings(null);
+          const input = {
+            key: e.keys, content: e.content, comment: e.title || "Untitled entry", disabled: false,
+            constant: st.constant, order_value: st.order, priority: st.priority, position: st.position, depth: st.depth,
+            probability: st.probability, use_probability: st.probability < 100,
+            prevent_recursion: st.preventRecursion, exclude_recursion: st.excludeRecursion, delay_until_recursion: st.delayUntilRecursion,
+            sticky: st.sticky, cooldown: st.cooldown, delay: st.delay,
+          };
+          if (st.secondary.length) {
+            input.keysecondary = st.secondary;
+            input.selective = true;
+          }
+          if (st.position === 4) input.role = st.role;
+          if (st.scanDepth !== null) input.scan_depth = st.scanDepth;
+          await spindle.world_books.entries.create(book.id, input, userId);
         }
         let activated = false;
         if (payload.activate === true) {
@@ -2229,7 +2306,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
       const rid = payload.rid;
       try {
         needPresets();
-        const content = String(payload.content == null ? "" : payload.content).slice(0, 60000);
+        const content = String(payload.content == null ? "" : payload.content).slice(0, 300000);
         const p = await spindle.presets.get(String(payload.presetId || ""), userId);
         if (!p) throw new Error("That preset no longer exists.");
         const blk = (p.prompt_order || []).find((b) => b.id === payload.blockId);
@@ -2401,12 +2478,12 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const textTotal = shelf.items.filter((x, i) => x.kind === "text" && i !== at).reduce((a, x) => a + x.text.length, 0);
         if (at < 0 && shelf.items.length >= MAX_FILES) {
           error = `You can attach up to ${MAX_FILES} files per session.`;
-        } else if (textTotal + Math.min(text.length, 60000) > MAX_TEXT_TOTAL) {
+        } else if (textTotal + Math.min(text.length, MAX_ITEM_CHARS) > MAX_TEXT_TOTAL) {
           error = "That would be too much text for one session. Remove an attachment first.";
         } else {
           const item = {
             id: at >= 0 ? shelf.items[at].id : newId(), kind: "text", name: clip(name, 120), on: true, src,
-            text: text.slice(0, 60000), truncated: text.length > 60000,
+            text: text.slice(0, MAX_ITEM_CHARS), truncated: text.length > MAX_ITEM_CHARS,
           };
           if (at >= 0) shelf.items[at] = item;
           else shelf.items.push(item);

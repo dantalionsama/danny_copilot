@@ -32,7 +32,9 @@ The paperclip opens a menu:
 Pickers are searchable galleries with avatars. Attachments are kept per session, can be switched on or off without removing them, and show up in the context viewer under **Attached**. Attaching the same thing again replaces the old version.
 
 **Lorebook maker**
-- Ask Danny to create a new lorebook. The draft appears in the **Lorebook** tab of the draft panel, where you can edit the name, every entry's title, keys and text, add or remove entries, or ask Danny for more
+- Ask Danny to create a new lorebook. The draft appears in the **Lorebook** tab of the **Drafts** panel, where you can edit the name, every entry's title, keys and text, add or remove entries, or ask Danny for any number of extra entries
+- Entries collapse to one line, with expand/collapse all and a filter for big books
+- Danny can also choose activation settings (always active, secondary keys, position and depth, order, priority, chance, recursion, sticky/cooldown/delay) and say why. They stay tucked in a collapsed **Activation settings** section per entry, with a short explanation for each control
 - **Create lorebook** makes a real lorebook with all the entries (you can switch it on globally at the same time) and can be undone
 - Attach the new lorebook to a character or chat from Lumiverse's World Book panel
 
@@ -50,7 +52,7 @@ Nothing in your chats, lorebooks or card library is changed without your tap on 
 
 **Settings and shortcuts**
 - Settings open in a popup, grouped by what they do, with a reset-all button (it keeps your connection and mode)
-- Shortcuts while Copilot is focused: `Alt+F` fullscreen, `Alt+X` context, `Alt+D` card draft, `Alt+,` settings, `Alt+B` jump to latest
+- Shortcuts while Copilot is focused: `Alt+F` fullscreen, `Alt+X` context, `Alt+D` drafts, `Alt+,` settings, `Alt+B` jump to latest
 
 ## Install
 
@@ -78,7 +80,7 @@ Your Copilot history, settings and attachments are stored per user by Lumiverse.
 - Token counts are rough estimates (characters ÷ 4; images are estimated from their size), not a real tokenizer.
 - Images need a vision-capable model. They are resized before being stored.
 - The lorebook uses Lumiverse's own activation rules, so it matches what a normal generation would trigger.
-- Each attached card, persona or lorebook is trimmed at around 15k tokens, and there's a cap on how much text one session can hold.
+- Very large attachments are trimmed at about 250k tokens each, and there's a cap on how much text one session can hold. Attachments are sent with every message while they're switched on, so toggle big ones off when you don't need them.
 - Global persona add-ons aren't supported yet. Only a persona's own add-ons can be attached.
 - Lorebook, chat-edit, card and lorebook-draft features can each be switched off in the settings (⚙).
 - Presets are optional: if you don't approve the `presets` permission, everything else keeps working.

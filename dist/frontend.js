@@ -1,7 +1,7 @@
 const svg = (inner, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 
-const VERSION = "1.5.0";
+const VERSION = "1.5.1";
 const ICONS = {
   tab: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sliders: '<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>',
@@ -27,6 +27,7 @@ const ICONS = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
   presetIco: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   arrowdown: '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
 };
 
@@ -147,6 +148,22 @@ const STYLES = `
     border-radius:var(--cp-radius); font-size:12px; }
   .cp-tab:hover { background:var(--cp-fill-hover); }
   .cp-tab.on { border-color:var(--cp-primary); background:var(--cp-tint); font-weight:600; }
+  .cp-btoolbar { display:flex; align-items:center; gap:6px; }
+  .cp-btoolbar .cp-field { flex:1; min-width:0; }
+  .cp-bhead { display:flex; align-items:center; gap:8px; min-width:0; cursor:pointer; user-select:none; }
+  .cp-bname { flex:none; max-width:55%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:600; }
+  .cp-bmeta { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--cp-muted); }
+  .cp-bdot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--cp-primary); }
+  .cp-bbody { display:flex; flex-direction:column; gap:6px; }
+  .cp-spanel { display:flex; flex-direction:column; gap:10px; padding:10px; border:1px dashed var(--cp-border); border-radius:var(--cp-radius); }
+  .cp-srow { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .cp-slabel { font-size:12px; font-weight:600; }
+  .cp-shelp { font-size:11px; line-height:1.35; color:var(--cp-muted); }
+  .cp-srow input[type=number], .cp-srow select { width:100px; flex:none; }
+  .cp-srow input.cp-field { width:150px; flex:none; }
+  .cp-swhy { font-size:11px; line-height:1.4; color:var(--cp-muted); }
+  .cp-more { display:flex; align-items:center; gap:6px; }
+  .cp-more input { width:60px; flex:none; }
   .cp-bentries { display:flex; flex-direction:column; gap:8px; }
   .cp-bentry { display:flex; flex-direction:column; gap:6px; padding:8px; border:1px solid var(--cp-border);
     border-radius:var(--cp-radius); }
@@ -577,6 +594,23 @@ function parseDraftBody(body) {
   return fields;
 }
 
+const SETTING_NAMES = {
+  constant: "constant", secondary: "secondary", position: "position", depth: "depth", role: "role", order: "order",
+  priority: "priority", probability: "probability", scan_depth: "scanDepth", prevent_recursion: "preventRecursion",
+  exclude_recursion: "excludeRecursion", delay_until_recursion: "delayUntilRecursion", sticky: "sticky", cooldown: "cooldown", delay: "delay",
+};
+
+function parseSettingsLine(text) {
+  const out = {};
+  for (const part of String(text).split(",")) {
+    const m = part.match(/^\s*([a-z_]+)\s*=\s*(.*?)\s*$/i);
+    if (!m) continue;
+    const key = SETTING_NAMES[m[1].toLowerCase()];
+    if (key) out[key] = m[2];
+  }
+  return out;
+}
+
 function parseBookBody(body) {
   const out = { name: "", description: "", mode: "replace", entries: [] };
   let cur = null;
@@ -603,6 +637,16 @@ function parseBookBody(body) {
     if (m) {
       flush();
       cur = m[1].toLowerCase();
+      continue;
+    }
+    m = line.match(/^@@\s*settings\s*[:=]?\s*(.*)$/i);
+    if (m && cur && cur.entry) {
+      cur.entry.settings = parseSettingsLine(m[1]);
+      continue;
+    }
+    m = line.match(/^@@\s*why\s*[:=]?\s*(.*)$/i);
+    if (m && cur && cur.entry) {
+      cur.entry.why = m[1].trim();
       continue;
     }
     m = line.match(/^@@\s*entry\s+(.*)$/i);
@@ -750,6 +794,22 @@ export function setup(ctx) {
   let draft = null;
   let variantOpen = false;
   let draftTab = "card";
+  const bookOpen = new Map(); // entry id -> expanded?
+  const bookSetOpen = new Set(); // entry ids whose settings section is open
+  let bookFilter = "";
+  let bookMoreN = 10;
+  const ES_DEF = {
+    constant: false, secondary: [], position: 0, depth: 4, role: "system", order: 100, priority: 10, probability: 100,
+    scanDepth: null, preventRecursion: false, excludeRecursion: false, delayUntilRecursion: false, sticky: 0, cooldown: 0, delay: 0,
+  };
+  const esOf = (e) => {
+    if (!e.settings) e.settings = JSON.parse(JSON.stringify(ES_DEF));
+    return e.settings;
+  };
+  const esCustom = (e) => {
+    const st = esOf(e);
+    return Object.keys(ES_DEF).some((k) => JSON.stringify(st[k]) !== JSON.stringify(ES_DEF[k]));
+  };
   let variantPick = "";
   let draftOpen = false;
   let draftConfirm = false;
@@ -992,7 +1052,7 @@ export function setup(ctx) {
       "About",
       el("div", "cp-dim", "Danny Copilot v" + VERSION),
       Object.assign(
-        el("div", "cp-dim", "Shortcuts (while Copilot is focused): Alt+F fullscreen · Alt+X context · Alt+D card draft · Alt+, settings · Alt+B jump to latest"),
+        el("div", "cp-dim", "Shortcuts (while Copilot is focused): Alt+F fullscreen · Alt+X context · Alt+D drafts · Alt+, settings · Alt+B jump to latest"),
         { style: "white-space:normal;line-height:1.5;" },
       ),
       resetAll,
@@ -1020,7 +1080,7 @@ export function setup(ctx) {
   ctxBtn.title = "See exactly what gets sent to the model";
   const readout = el("span", "cp-readout", "");
   const cardBtn = el("button", "cp-btn icon");
-  cardBtn.title = "Character card draft";
+  cardBtn.title = "Card and lorebook drafts";
   const footL = el("div", "cp-row");
   footL.append(ctxBtn, cardBtn);
   foot.append(footL, readout);
@@ -1213,7 +1273,7 @@ export function setup(ctx) {
   document.body.appendChild(pickModal);
 
   const PICK_TITLES = { card: "Attach a character card", persona: "Attach a persona", lorebook: "Attach a lorebook", preset: "Attach a preset" };
-  const PICK_MAX_TOKENS = 1000000;
+  const PICK_MAX_TOKENS = 250000;
   let pick = { what: "", step: "list", items: [], loading: false, error: "", detail: null, sel: new Set(), q: "", id: "" };
 
   function closePicker() {
@@ -1507,10 +1567,11 @@ export function setup(ctx) {
   }
 
   function updateCardBtn() {
+    const hasBook = !!(draft && draft.book && draft.book.entries && draft.book.entries.length);
     cardBtn.innerHTML =
-      svg(ICONS.idcard, 14) + "<span>Card</span>" + (draftHasContent() ? '<i class="cp-badge"></i>' : "");
+      svg(ICONS.idcard, 14) + "<span>Drafts</span>" + (draftHasContent() || hasBook ? '<i class="cp-badge"></i>' : "");
     cardBtn.classList.toggle("on", draftOpen);
-    cardBtn.style.display = settings.cardMaker === false ? "none" : "";
+    cardBtn.style.display = settings.cardMaker === false && settings.bookMaker === false ? "none" : "";
   }
 
   function buildDraftChip(block) {
@@ -1529,7 +1590,7 @@ export function setup(ctx) {
     if (ctxOpen && !(full && fullBoth)) setCtxOpen(false);
     const has = draft && draft.book && draft.book.entries.length;
     const text = more
-      ? "Add about 10 more entries to the lorebook draft that fit what we've discussed. Don't repeat the existing ones."
+      ? `Add ${bookMoreN} more entries to the lorebook draft that fit what we've discussed. Don't repeat the existing ones.`
       : has
         ? "Redo the lorebook draft from what we've discussed, updating it."
         : "Draft a lorebook from everything we've discussed.";
@@ -1610,26 +1671,90 @@ export function setup(ctx) {
       totalEl.textContent = `${bk.entries.length} entr${bk.entries.length === 1 ? "y" : "ies"} \u00B7 ~${fmt(tok)} tokens`;
     };
 
+    const many = bk.entries.length > 8;
+    const rows = [];
+    const setOpen = (row, open) => {
+      bookOpen.set(row.e.id, open);
+      row.body.style.display = open ? "" : "none";
+      row.chev.classList.toggle("closed", !open);
+      row.meta.style.display = open ? "none" : "";
+    };
+
+    // toolbar: expand / collapse all + filter
+    if (bk.entries.length > 1) {
+      const bar = el("div", "cp-btoolbar");
+      const small = (label, fn) => {
+        const b = textBtn(label, false, fn);
+        b.style.cssText = "height:26px;padding:0 8px;font-size:11px;";
+        return b;
+      };
+      bar.append(
+        small("Expand all", () => rows.forEach((r) => setOpen(r, true))),
+        small("Collapse all", () => rows.forEach((r) => setOpen(r, false))),
+      );
+      if (bk.entries.length > 5) {
+        const fi = el("input", "cp-field");
+        fi.placeholder = "Filter entries\u2026";
+        fi.value = bookFilter;
+        const applyFilter = () => {
+          const q = bookFilter.trim().toLowerCase();
+          for (const r of rows) {
+            const hay = (r.e.title + " " + r.e.keys.join(" ") + " " + r.e.content).toLowerCase();
+            r.box.style.display = !q || hay.includes(q) ? "" : "none";
+          }
+        };
+        fi.addEventListener("input", () => { bookFilter = fi.value; applyFilter(); });
+        bar.appendChild(fi);
+        requestAnimationFrame(applyFilter);
+      }
+      draftView.appendChild(bar);
+    }
+
     const list = el("div", "cp-bentries");
     bk.entries.forEach((e, idx) => {
+      const st = esOf(e);
       const box = el("div", "cp-bentry");
-      const top = el("div", "cp-row");
-      const ti = el("input", "cp-field");
-      ti.value = e.title;
-      ti.placeholder = "Entry title";
-      ti.addEventListener("change", () => { e.title = ti.value; bookSend(); upTotal(); });
+
+      // header (click to collapse)
+      const head = el("div", "cp-bhead");
+      const open0 = bookOpen.has(e.id) ? bookOpen.get(e.id) : !many;
+      const chev = el("span", "cp-chev" + (open0 ? "" : " closed"));
+      chev.innerHTML = svg(ICONS.chevron, 14);
+      const nameEl = el("span", "cp-bname", e.title || "Untitled");
+      const meta = el("span", "cp-bmeta", e.keys.slice(0, 4).join(", "));
+      const dot = el("span", "cp-bdot");
+      dot.title = "Has custom activation settings";
+      dot.style.display = esCustom(e) ? "" : "none";
+      const tokEl = el("span", "cp-dim");
+      const upTok = () => { tokEl.textContent = "~" + fmt(est(e.title + "\n" + e.keys.join(", ") + "\n" + e.content)); };
+      upTok();
       const rm = actBtn(ICONS.trash, "Remove entry", () => {
         bk.entries.splice(idx, 1);
         bookSend();
         renderDraftView();
       });
-      top.append(ti, rm);
+      head.append(chev, nameEl, meta, dot, tokEl, rm);
+
+      // body
+      const body = el("div", "cp-bbody");
+      const ti = el("input", "cp-field");
+      ti.value = e.title;
+      ti.placeholder = "Entry title";
+      ti.addEventListener("change", () => {
+        e.title = ti.value;
+        nameEl.textContent = e.title || "Untitled";
+        bookSend();
+        upTok();
+        upTotal();
+      });
       const ki = el("input", "cp-field");
       ki.value = e.keys.join(", ");
       ki.placeholder = "keys, separated by commas";
       ki.addEventListener("change", () => {
         e.keys = ki.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 30);
+        meta.textContent = e.keys.slice(0, 4).join(", ");
         bookSend();
+        upTok();
         upTotal();
       });
       const ta = el("textarea", "cp-edit");
@@ -1639,22 +1764,143 @@ export function setup(ctx) {
         ta.style.height = "auto";
         ta.style.height = Math.min(ta.scrollHeight + 2, Math.round(window.innerHeight * 0.5)) + "px";
       };
-      ta.addEventListener("input", () => { e.content = ta.value; fit(); upTotal(); });
+      ta.addEventListener("input", () => { e.content = ta.value; fit(); upTok(); upTotal(); });
       ta.addEventListener("change", () => { e.content = ta.value; bookSend(); });
-      box.append(top, ki, ta);
+
+      // activation settings (collapsed by default)
+      const setBtn = el("button", "cp-btn");
+      setBtn.style.cssText = "align-self:flex-start;height:26px;padding:0 8px;font-size:11px;display:flex;align-items:center;gap:6px;";
+      const setLabel = () => {
+        setBtn.innerHTML = svg(ICONS.gear, 12) + `<span>Activation settings${esCustom(e) ? " (custom)" : ""}</span>`;
+      };
+      setLabel();
+      const panel = el("div", "cp-spanel");
+      panel.style.display = bookSetOpen.has(e.id) ? "" : "none";
+      setBtn.addEventListener("click", () => {
+        const on = panel.style.display === "none";
+        panel.style.display = on ? "" : "none";
+        if (on) { bookSetOpen.add(e.id); fit(); } else bookSetOpen.delete(e.id);
+      });
+
+      const changed = () => {
+        dot.style.display = esCustom(e) ? "" : "none";
+        setLabel();
+        bookSend();
+      };
+      const srow = (label, help, ctrl) => {
+        const r = el("label", "cp-srow");
+        const t = el("div");
+        t.append(el("div", "cp-slabel", label), el("div", "cp-shelp", help));
+        r.append(t, ctrl);
+        return r;
+      };
+      const cbCtl = (key) => {
+        const c = el("input");
+        c.type = "checkbox";
+        c.checked = !!st[key];
+        c.addEventListener("change", () => { st[key] = c.checked; changed(); });
+        return c;
+      };
+      const numCtl = (key, min, max, allowEmpty) => {
+        const n = el("input", "cp-field");
+        n.type = "number";
+        n.min = String(min);
+        n.max = String(max);
+        n.value = st[key] === null || st[key] === undefined ? "" : String(st[key]);
+        n.addEventListener("change", () => {
+          if (allowEmpty && n.value === "") st[key] = null;
+          else st[key] = Math.max(min, Math.min(max, Math.round(Number(n.value) || 0)));
+          n.value = st[key] === null ? "" : String(st[key]);
+          changed();
+        });
+        return n;
+      };
+      const selCtl = (key, opts) => {
+        const sel = el("select", "cp-sel");
+        for (const [v, t] of opts) {
+          const o = el("option", "", t);
+          o.value = String(v);
+          sel.appendChild(o);
+        }
+        sel.value = String(st[key]);
+        sel.addEventListener("change", () => {
+          st[key] = typeof ES_DEF[key] === "number" ? Number(sel.value) : sel.value;
+          if (key === "position") depthRows.forEach((r) => { r.style.display = st.position === 4 ? "" : "none"; });
+          changed();
+        });
+        return sel;
+      };
+      const secIn = el("input", "cp-field");
+      secIn.value = (st.secondary || []).join(", ");
+      secIn.placeholder = "optional";
+      secIn.addEventListener("change", () => {
+        st.secondary = secIn.value.split(/[;,]/).map((x) => x.trim()).filter(Boolean).slice(0, 30);
+        changed();
+      });
+
+      const depthRows = [
+        srow("Depth", "How many messages from the end it goes in.", numCtl("depth", 0, 100, false)),
+        srow("Role", "Who the injected text appears to come from.", selCtl("role", [["system", "System"], ["user", "User"], ["assistant", "Assistant"]])),
+      ];
+      depthRows.forEach((r) => { r.style.display = st.position === 4 ? "" : "none"; });
+
+      if (e.why) panel.appendChild(el("div", "cp-swhy", "Danny\u2019s reason: " + e.why));
+      panel.append(
+        srow("Always active", "Sent every message, no keys needed. Costs tokens each time, so save it for short essentials.", cbCtl("constant")),
+        srow("Secondary keys", "The entry only fires if one of these also shows up.", secIn),
+        srow("Position", "Where in the prompt it goes.", selCtl("position", [[0, "Before"], [1, "After"], [4, "At depth"]])),
+        ...depthRows,
+        srow("Order", "Lower goes earlier within its position. Default 100.", numCtl("order", 0, 10000, false)),
+        srow("Priority", "Higher wins when the lorebook budget runs out. Default 10.", numCtl("priority", 0, 1000, false)),
+        srow("Chance %", "How often it fires when its keys match. Default 100.", numCtl("probability", 0, 100, false)),
+        srow("Scan depth", "How many recent messages to check for keys. Empty uses the default.", numCtl("scanDepth", 0, 100, true)),
+        srow("Doesn\u2019t trigger others", "Its text can\u2019t set off other entries.", cbCtl("preventRecursion")),
+        srow("Can\u2019t be triggered by others", "Only the chat can set it off, not other entries\u2019 text.", cbCtl("excludeRecursion")),
+        srow("Only via other entries", "Waits until another entry\u2019s text triggers it. Good for deep lore.", cbCtl("delayUntilRecursion")),
+        srow("Sticky (turns)", "Stays active this many turns after it fires.", numCtl("sticky", 0, 1000, false)),
+        srow("Cooldown (turns)", "Can\u2019t fire again for this many turns after.", numCtl("cooldown", 0, 1000, false)),
+        srow("Delay (turns)", "Waits this many turns into the chat before it can first fire.", numCtl("delay", 0, 1000, false)),
+      );
+
+      body.append(ti, ki, ta, setBtn, panel);
+      box.append(head, body);
       list.appendChild(box);
-      requestAnimationFrame(fit);
+
+      const row = { e, box, body, chev, meta };
+      rows.push(row);
+      body.style.display = open0 ? "" : "none";
+      meta.style.display = open0 ? "none" : "";
+      head.addEventListener("click", (ev) => {
+        if (ev.target.closest("button")) return;
+        setOpen(row, body.style.display === "none");
+        if (body.style.display !== "none") fit();
+      });
+      if (open0) requestAnimationFrame(fit);
     });
     draftView.appendChild(list);
 
     const tools = el("div", "cp-card-actions");
+    const moreWrap = el("div", "cp-more");
+    const moreIn = el("input", "cp-field");
+    moreIn.type = "number";
+    moreIn.min = "1";
+    moreIn.max = "60";
+    moreIn.value = String(bookMoreN);
+    moreIn.title = "How many entries to ask for";
+    moreIn.addEventListener("change", () => {
+      bookMoreN = Math.max(1, Math.min(60, Math.floor(Number(moreIn.value) || 10)));
+      moreIn.value = String(bookMoreN);
+    });
+    moreWrap.append(moreIn, textBtn("more entries from Danny", false, () => requestBookDraft(true)));
     tools.append(
       textBtn("Add entry", false, () => {
-        bk.entries.push({ id: "n" + Date.now().toString(36), title: "", keys: [], content: "" });
+        const id = "n" + Date.now().toString(36);
+        bk.entries.push({ id, title: "", keys: [], content: "", settings: JSON.parse(JSON.stringify(ES_DEF)), why: "" });
+        bookOpen.set(id, true);
         bookSend();
         renderDraftView();
       }),
-      textBtn("More entries from Danny", false, () => requestBookDraft(true)),
+      moreWrap,
     );
     draftView.appendChild(tools);
 
