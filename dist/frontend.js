@@ -1023,10 +1023,10 @@ export function setup(ctx) {
   const mkCb = el("input");
   mkCb.type = "checkbox";
   mkRow.append(mkCb, el("span", "", "Allow card drafts"));
-  const personaRow = el("label", "cp-check");
-  const personaCb = el("input");
-  personaCb.type = "checkbox";
-  personaRow.append(personaCb, el("span", "", "Allow persona drafts"));
+  const personaMakerRow = el("label", "cp-check");
+  const personaMakerCb = el("input");
+  personaMakerCb.type = "checkbox";
+  personaMakerRow.append(personaMakerCb, el("span", "", "Allow persona drafts"));
   const autoRow = el("label", "cp-check");
   const autoCb = el("input");
   autoCb.type = "checkbox";
@@ -1120,7 +1120,7 @@ export function setup(ctx) {
     group("Context sent to Danny", cardRow, personaRow, loreRow, budgetRow, windowRow),
     group("Replies & voice", lenRow, voiceRow, voiceTa, voiceReset),
     group("Proposals", propRow, editRow),
-    group("Card maker", mkRow, bookRow, personaRow, autoRow, tplRow, exRow, notesLabel, notesTa),
+    group("Card maker", mkRow, bookRow, personaMakerRow, autoRow, tplRow, exRow, notesLabel, notesTa),
     group("Appearance", fontRow),
     promptDet,
     group(
@@ -3314,7 +3314,7 @@ export function setup(ctx) {
     editCb.checked = settings.chatEdits !== false;
     mkCb.checked = settings.cardMaker !== false;
     bookCb.checked = settings.bookMaker !== false;
-    personaCb.checked = settings.personaMaker !== false;
+    personaMakerCb.checked = settings.personaMaker !== false;
     autoCb.checked = settings.autoSave === true;
     tplSelect.value = settings.cardTemplate || "oc";
     renderExampleSelect();
@@ -3392,7 +3392,7 @@ export function setup(ctx) {
   editCb.addEventListener("change", () => { settings.chatEdits = editCb.checked; saveSettings(); });
   mkCb.addEventListener("change", () => { settings.cardMaker = mkCb.checked; saveSettings(); updateCardBtn(); });
   bookCb.addEventListener("change", () => { settings.bookMaker = bookCb.checked; saveSettings(); renderDraftView(); });
-  personaCb.addEventListener("change", () => { settings.personaMaker = personaCb.checked; saveSettings(); updateCardBtn(); renderDraftView(); });
+  personaMakerCb.addEventListener("change", () => { settings.personaMaker = personaMakerCb.checked; saveSettings(); updateCardBtn(); renderDraftView(); });
   autoCb.addEventListener("change", () => { settings.autoSave = autoCb.checked; saveSettings(); refreshLinkStatus(); });
   tplSelect.addEventListener("change", () => { settings.cardTemplate = tplSelect.value; saveSettings(); renderExampleSelect(); });
   exSelect.addEventListener("change", () => {
