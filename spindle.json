@@ -1,11 +1,11 @@
 {
-  "version": "1.5.2",
-  "name": "Danny Copilot",
+  "version": "1.6.0",
+  "name": "Marginalia",
   "identifier": "danny_copilot",
   "author": "dantalionsama",
   "github": "https://github.com/dantalionsama/danny_copilot",
   "homepage": "https://github.com/dantalionsama/danny_copilot",
-  "description": "OOC meta-assistant for brainstorming and lore, ported from ST-Copilot.",
+  "description": "OOC writing assistant for brainstorming and lore, with drafts for cards, lorebooks and personas.",
   "permissions": [
     "generation",
     "chats",

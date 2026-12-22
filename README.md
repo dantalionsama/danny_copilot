@@ -1,4 +1,4 @@
-# Danny Copilot
+# Marginalia
 
 An out-of-character (OOC) assistant for [Lumiverse](https://docs.lumiverse.chat/). Brainstorm plot, dig into characters, check your lore, tidy up your lorebooks, draft character cards, or just talk shop without touching your roleplay chat. Inspired by [ST-Copilot](https://github.com/Supker/ST-Copilot) for SillyTavern.
 
@@ -11,7 +11,7 @@ An out-of-character (OOC) assistant for [Lumiverse](https://docs.lumiverse.chat/
 - **Voices:** Default, Danny, Blair and Woinker, each editable. A voice only changes how the assistant talks, never what it writes into your lorebooks or chat
 - **Sessions:** several saved conversations per chat, auto-named from your first message
 - **General mode:** use it with no chat open
-- Pick which connection (model) Copilot uses, separate from your chat
+- Pick which connection (model) Marginalia uses, separate from your chat
 - Chat font size (small, medium, large) and a jump-to-latest button when you scroll up
 
 **Context you control**
@@ -35,11 +35,18 @@ Pickers are searchable galleries with avatars. Attachments are kept per session,
 - Ask Danny to create a new lorebook. The draft appears in the **Lorebook** tab of the **Drafts** panel, where you can edit the name, every entry's title, keys and text, add or remove entries, or ask Danny for any number of extra entries
 - Entries collapse to one line, with expand/collapse all and a filter for big books
 - Danny can also choose activation settings (always active, secondary keys, position and depth, order, priority, chance, recursion, sticky/cooldown/delay) and say why. They stay tucked in a collapsed **Activation settings** section per entry, grouped into Activation, Placement, Recursion and Timing, with optional hints and a reset button
-- **Create lorebook** makes a real lorebook with all the entries (you can switch it on globally at the same time) and can be undone
-- Attach the new lorebook to a character or chat from Lumiverse's World Book panel
+- **Create lorebook** makes a real lorebook with all the entries (you can switch it on globally at the same time)
+- The draft stays **linked** to the real lorebook: keep editing (or ask Danny for changes) and press **Save changes**, or turn on auto-save. Saving only updates what changed, and warns you if the lorebook was edited in Lumiverse in the meantime
+- **Open an existing lorebook** from the Lorebook tab to edit any of your lorebooks the same way
+- Attach a lorebook to a character or chat from Lumiverse's World Book panel
+
+**Persona maker**
+- Ask Danny to draft a persona, or open one of your existing personas in the **Persona** tab
+- Edit the name, title, description and add-ons (switch each on or off), then **Create persona**, or **Save changes** if it's linked, with the same conflict check and auto-save option as lorebooks
 
 **Character card maker**
-- Ask Danny to draft a card from your chat. The draft appears in the Card panel, where you can edit it before creating the card (with undo)
+- Ask Danny to draft a card from your chat. The draft appears in the Card panel, where you can edit it before creating the card
+- Cards made with Marginalia stay linked: keep editing and **Save changes** (or auto-save) to update the real card. Opening arbitrary cards isn't supported yet
 - Pick a card template, an optional example card, and your own style notes
 - **Variants:** start from any card in your library, or one you just made, and tell Danny what to change. The base card is the only reference, so the rest of the card stays as it was
 
@@ -52,7 +59,7 @@ Nothing in your chats, lorebooks or card library is changed without your tap on 
 
 **Settings and shortcuts**
 - Settings open in a popup, grouped by what they do, with a reset-all button (it keeps your connection and mode)
-- Shortcuts while Copilot is focused: `Alt+F` fullscreen, `Alt+X` context, `Alt+D` drafts, `Alt+,` settings, `Alt+B` jump to latest
+- Shortcuts while Marginalia is focused: `Alt+F` fullscreen, `Alt+X` context, `Alt+D` drafts, `Alt+,` settings, `Alt+B` jump to latest
 
 ## Install
 
@@ -60,7 +67,7 @@ Nothing in your chats, lorebooks or card library is changed without your tap on 
 2. Install from GitHub: `https://github.com/dantalionsama/danny_copilot`
 3. Approve the permissions below and enable the extension.
 
-A **Copilot** tab appears in the sidebar.
+A **Marginalia** tab appears in the sidebar.
 
 ## Permissions
 
@@ -68,12 +75,12 @@ A **Copilot** tab appears in the sidebar.
 |---|---|
 | `generation` | Generating replies and reading which lorebook entries are triggered |
 | `chats`, `chat_mutation` | Reading the active chat, and applying chat edits you approve |
-| `characters` | Reading character cards and their attached lorebooks, and creating cards you approve |
-| `personas` | Reading your personas and their add-ons |
+| `characters` | Reading character cards and their attached lorebooks, and creating and updating cards you approve |
+| `personas` | Reading your personas and their add-ons, and creating and updating personas you approve |
 | `world_books` | Reading lorebooks you attach, and creating lorebooks and entries you approve |
 | `presets` | Reading presets you attach, and applying block edits you approve |
 
-Your Copilot history, settings and attachments are stored per user by Lumiverse. Chat context and attachments only go to the connection you choose.
+Your Marginalia history, settings and attachments are stored per user by Lumiverse. Chat context and attachments only go to the connection you choose.
 
 ## Notes
 

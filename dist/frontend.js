@@ -1,7 +1,7 @@
 const svg = (inner, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 
-const VERSION = "1.5.2";
+const VERSION = "1.6.0";
 const ICONS = {
   tab: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sliders: '<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>',
@@ -143,6 +143,9 @@ const STYLES = `
     border-radius:8px; cursor:pointer; text-align:left; font-size:13px; }
   .cp-menuitem:hover { background:var(--cp-fill-hover); }
   .cp-pickcard { width:min(780px,100%); height:min(88vh,900px); }
+  .cp-linkbar { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border:1px solid var(--cp-primary);
+    border-radius:var(--cp-radius); background:var(--cp-tint); }
+  .cp-linktop { display:flex; align-items:baseline; justify-content:space-between; gap:8px; flex-wrap:wrap; }
   .cp-tabs { display:flex; gap:6px; margin-bottom:6px; }
   .cp-tab { flex:1; height:30px; padding:0 10px; cursor:pointer; background:none; border:1px solid var(--cp-border);
     border-radius:var(--cp-radius); font-size:12px; }
@@ -578,7 +581,7 @@ function nameFromText(t) {
 }
 
 // ---------- lorebook proposals (blocks Danny writes at the end of a reply) ----------
-const PROP_RE = /<(lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+const PROP_RE = /<(lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|persona_draft)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
 const DRAFT_FIELDS = ["name", "tags", "creator_notes", "scenario", "first_message", "description", "alternate_greetings"];
 
 function parseDraftBody(body) {
@@ -675,10 +678,51 @@ function parseBookBody(body) {
   return out;
 }
 
+function parsePersonaBody(body) {
+  const out = { name: "", title: "", description: "", mode: "replace", addons: [] };
+  let cur = null;
+  let buf = [];
+  const flush = () => {
+    const v = buf.join("\n").trim();
+    if (cur === "name") out.name = v.split("\n")[0].trim();
+    else if (cur === "title") out.title = v.split("\n")[0].trim();
+    else if (cur === "description") out.description = v;
+    else if (cur && cur.addon) {
+      cur.addon.content = v;
+      if (cur.addon.label || cur.addon.content) out.addons.push(cur.addon);
+    }
+    buf = [];
+  };
+  for (const line of body.replace(/\r/g, "").split("\n")) {
+    let m = line.match(/^@@\s*mode\s+(\w+)/i);
+    if (m) {
+      flush();
+      cur = null;
+      out.mode = /append/i.test(m[1]) ? "append" : "replace";
+      continue;
+    }
+    m = line.match(/^@@\s*(name|title|description)\s*$/i);
+    if (m) {
+      flush();
+      cur = m[1].toLowerCase();
+      continue;
+    }
+    m = line.match(/^@@\s*add-?on\s+(.*)$/i);
+    if (m) {
+      flush();
+      cur = { addon: { label: m[1].trim(), content: "", enabled: true } };
+      continue;
+    }
+    if (cur) buf.push(line);
+  }
+  flush();
+  return out;
+}
+
 function parseProposals(text) {
   const blocks = [];
   const src = String(text).replace(
-    /```[a-z]*\s*(<(?:lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit)\b[\s\S]*?<\/(?:lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit)>)\s*```/gi,
+    /```[a-z]*\s*(<(?:lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|persona_draft)\b[\s\S]*?<\/(?:lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|persona_draft)>)\s*```/gi,
     "$1",
   );
   const clean = src.replace(PROP_RE, (whole, tagName, attrs, body) => {
@@ -693,6 +737,12 @@ function parseProposals(text) {
       const book = parseBookBody(body);
       if (!book.entries.length) return whole;
       blocks.push({ kind: "book", book });
+      return "";
+    }
+    if (tag === "persona_draft") {
+      const persona = parsePersonaBody(body);
+      if (!persona.name && !persona.description && !persona.addons.length) return whole;
+      blocks.push({ kind: "persona", persona });
       return "";
     }
     if (tag === "preset_edit") {
@@ -855,6 +905,8 @@ export function setup(ctx) {
     bookMaker: true,
     panelL: 0,
     panelR: 0,
+    autoSave: false,
+    personaMaker: true,
   };
   const BASE_SETTINGS = JSON.parse(JSON.stringify(settings));
 
@@ -862,11 +914,11 @@ export function setup(ctx) {
 
   const tab = ctx.ui.registerDrawerTab({
     id: "copilot",
-    title: "Copilot",
-    shortName: "Copilot",
+    title: "Marginalia",
+    shortName: "Marginalia",
     description: "OOC assistant for brainstorming and lore",
     keywords: ["copilot", "ooc", "assistant", "brainstorm"],
-    headerTitle: "Copilot",
+    headerTitle: "Marginalia",
     iconSvg: svg(ICONS.tab, 24),
   });
 
@@ -901,7 +953,7 @@ export function setup(ctx) {
   ctxRange.type = "range";
   ctxRange.min = "0";
   ctxRange.max = "50";
-  ctxRange.title = "How many recent chat messages Copilot can see";
+  ctxRange.title = "How many recent chat messages Marginalia can see";
   const ctxNum = el("input", "cp-num");
   ctxNum.type = "number";
   ctxNum.min = "0";
@@ -925,7 +977,7 @@ export function setup(ctx) {
   connIco.innerHTML = svg(ICONS.cpu, 16);
   const connSelect = el("select", "cp-sel");
   connSelect.style.flex = "1";
-  connSelect.title = "Connection used for Copilot";
+  connSelect.title = "Connection used for Marginalia";
   connIco.classList.add("cp-o4");
   connSelect.classList.add("cp-o4", "cp-conn");
   connRow.append(connIco, connSelect);
@@ -934,7 +986,7 @@ export function setup(ctx) {
   const sessRow = el("div", "cp-row");
   const sessSelect = el("select", "cp-sel");
   sessSelect.style.flex = "1";
-  sessSelect.title = "Copilot session";
+  sessSelect.title = "Marginalia session";
   const renameInput = el("input", "cp-field");
   renameInput.style.display = "none";
   renameInput.maxLength = 60;
@@ -971,6 +1023,15 @@ export function setup(ctx) {
   const mkCb = el("input");
   mkCb.type = "checkbox";
   mkRow.append(mkCb, el("span", "", "Allow card drafts"));
+  const personaRow = el("label", "cp-check");
+  const personaCb = el("input");
+  personaCb.type = "checkbox";
+  personaRow.append(personaCb, el("span", "", "Allow persona drafts"));
+  const autoRow = el("label", "cp-check");
+  const autoCb = el("input");
+  autoCb.type = "checkbox";
+  autoRow.title = "Changes you make to a linked card, lorebook or persona (or that Danny drafts) are saved straight away";
+  autoRow.append(autoCb, el("span", "", "Auto-save changes to linked cards, lorebooks and personas"));
   const bookRow = el("label", "cp-check");
   const bookCb = el("input");
   bookCb.type = "checkbox";
@@ -1059,14 +1120,14 @@ export function setup(ctx) {
     group("Context sent to Danny", cardRow, personaRow, loreRow, budgetRow, windowRow),
     group("Replies & voice", lenRow, voiceRow, voiceTa, voiceReset),
     group("Proposals", propRow, editRow),
-    group("Card maker", mkRow, bookRow, tplRow, exRow, notesLabel, notesTa),
+    group("Card maker", mkRow, bookRow, personaRow, autoRow, tplRow, exRow, notesLabel, notesTa),
     group("Appearance", fontRow),
     promptDet,
     group(
       "About",
-      el("div", "cp-dim", "Danny Copilot v" + VERSION),
+      el("div", "cp-dim", "Marginalia v" + VERSION),
       Object.assign(
-        el("div", "cp-dim", "Shortcuts (while Copilot is focused): Alt+F fullscreen · Alt+X context · Alt+D drafts · Alt+, settings · Alt+B jump to latest"),
+        el("div", "cp-dim", "Shortcuts (while Marginalia is focused): Alt+F fullscreen · Alt+X context · Alt+D drafts · Alt+, settings · Alt+B jump to latest"),
         { style: "white-space:normal;line-height:1.5;" },
       ),
       resetAll,
@@ -1311,8 +1372,8 @@ export function setup(ctx) {
     renderPicker();
   });
 
-  async function openPicker(what) {
-    pick = { what, step: "list", items: [], loading: true, error: "", detail: null, sel: new Set(), q: "", id: "", activeId: "" };
+  async function openPicker(what, mode) {
+    pick = { what, mode: mode || "", step: "list", items: [], loading: true, error: "", detail: null, sel: new Set(), q: "", id: "", activeId: "" };
     pickSearch.value = "";
     pickModal.classList.add("open");
     renderPicker();
@@ -1359,7 +1420,7 @@ export function setup(ctx) {
 
   function renderPicker() {
     const detail = pick.step === "detail";
-    pickTitle.textContent = detail && pick.detail ? pick.detail.name : PICK_TITLES[pick.what] || "";
+    pickTitle.textContent = detail && pick.detail ? pick.detail.name : pick.mode === "edit" ? (pick.what === "persona" ? "Open a persona to edit" : "Open a lorebook to edit") : PICK_TITLES[pick.what] || "";
     pickBack.style.display = detail ? "" : "none";
     pickSearch.style.display = !detail || pick.what !== "persona" ? "" : "none";
     pickSearch.placeholder = detail ? "Search entries\u2026" : "Search\u2026";
@@ -1386,7 +1447,7 @@ export function setup(ctx) {
       }
       const grid = el("div", "cp-grid" + (pick.what === "lorebook" || pick.what === "preset" ? " books" : ""));
       for (const it of rows) {
-        const on = files.some((f) => f.src === `${pick.what}:${it.id}`);
+        const on = pick.mode !== "edit" && files.some((f) => f.src === `${pick.what}:${it.id}`);
         const tile = el("button", "cp-tile" + (on ? " on" : ""));
         tile.title = it.name;
         const pic = el("div", "cp-tilepic");
@@ -1407,6 +1468,13 @@ export function setup(ctx) {
         if (badge) (pick.what === "card" || pick.what === "persona" ? pic : tile).appendChild(badge);
         tile.append(pic, el("span", "cp-tilename", it.name));
         tile.addEventListener("click", () => {
+          if (pick.mode === "edit") {
+            ctx.sendToBackend({ type: pick.what === "persona" ? "persona_open" : "book_open", id: it.id });
+            draftTab = pick.what === "persona" ? "persona" : "book";
+            closePicker();
+            setDraftOpen(true);
+            return;
+          }
           if (pick.what === "card") ctx.sendToBackend({ type: "attach_add", what: "card", id: it.id });
           else pickDetail(it);
         });
@@ -1582,10 +1650,11 @@ export function setup(ctx) {
 
   function updateCardBtn() {
     const hasBook = !!(draft && draft.book && draft.book.entries && draft.book.entries.length);
+    const hasPersona = !!(draft && draft.persona && (draft.persona.name || draft.persona.description || (draft.persona.addons || []).length));
     cardBtn.innerHTML =
-      svg(ICONS.idcard, 14) + "<span>Drafts</span>" + (draftHasContent() || hasBook ? '<i class="cp-badge"></i>' : "");
+      svg(ICONS.idcard, 14) + "<span>Drafts</span>" + (draftHasContent() || hasBook || hasPersona ? '<i class="cp-badge"></i>' : "");
     cardBtn.classList.toggle("on", draftOpen);
-    cardBtn.style.display = settings.cardMaker === false && settings.bookMaker === false ? "none" : "";
+    cardBtn.style.display = settings.cardMaker === false && settings.bookMaker === false && settings.personaMaker === false ? "none" : "";
   }
 
   function buildDraftChip(block) {
@@ -1596,6 +1665,260 @@ export function setup(ctx) {
     row.appendChild(textBtn("Open draft", true, () => setDraftOpen(true)));
     card.appendChild(row);
     return card;
+  }
+
+  const linkRefs = { card: null, book: null, persona: null };
+  const dirtyOf = (kind) => (draft && draft.dirty && draft.dirty[kind]) || 0;
+
+  function refreshLinkStatus() {
+    for (const kind of ["card", "book", "persona"]) {
+      const r = linkRefs[kind];
+      if (!r || !r.el.isConnected) continue;
+      const n = dirtyOf(kind);
+      r.status.textContent = settings.autoSave
+        ? n ? "Auto-saving\u2026" : "All changes saved"
+        : n ? `${n} unsaved change${n === 1 ? "" : "s"}` : "No unsaved changes";
+      r.save.disabled = n === 0;
+    }
+  }
+
+  function armedBtn(label, armedLabel, fn) {
+    let timer = null;
+    const b = textBtn(label, false, () => {
+      if (!timer) {
+        b.textContent = armedLabel;
+        timer = setTimeout(() => { timer = null; b.textContent = label; }, 4000);
+        return;
+      }
+      clearTimeout(timer);
+      timer = null;
+      b.textContent = label;
+      fn();
+    });
+    return b;
+  }
+
+  // shown above a draft that is linked to a real card, lorebook or persona
+  function linkBar(kind, name, cfg) {
+    const bar = el("div", "cp-linkbar");
+    const top = el("div", "cp-linktop");
+    const status = el("span", "cp-dim");
+    top.append(el("span", "cp-sec-name", `Linked: \u201C${name}\u201D`), status);
+    const msg = el("div", "cp-card-err");
+    msg.style.display = "none";
+    const fix = el("div", "cp-card-actions");
+    const row = el("div", "cp-card-actions");
+
+    const doSave = async (force) => {
+      save.disabled = true;
+      msg.style.display = "none";
+      fix.replaceChildren();
+      const r = await rpc({ type: cfg.save, force });
+      if (r && r.ok) {
+        refreshLinkStatus();
+        return;
+      }
+      if (r && r.conflict) {
+        msg.textContent = `This ${cfg.noun} was changed in Lumiverse since you opened it (${(r.items || []).join(", ")}). Saving now overwrites those changes.`;
+        fix.append(textBtn("Save anyway", true, () => doSave(true)), textBtn("Reload from Lumiverse", false, cfg.reload));
+      } else {
+        msg.textContent = "Couldn't save: " + ((r && r.error) || "unknown error");
+      }
+      msg.style.display = "";
+      refreshLinkStatus();
+    };
+    const save = textBtn("Save changes", true, () => doSave(false));
+    const revert = armedBtn("Revert", "Discard changes?", async () => {
+      const r = await cfg.reload();
+      if (r && !r.ok) {
+        msg.textContent = "Couldn't reload: " + (r.error || "unknown error");
+        msg.style.display = "";
+      }
+    });
+    revert.title = "Reload it from Lumiverse and drop your unsaved changes";
+    const detach = textBtn("Detach", false, () => ctx.sendToBackend({ type: cfg.detach }));
+    detach.title = `Unlink this draft from the ${cfg.noun}, so Create makes a new one`;
+    const del = armedBtn(`Delete ${cfg.noun}\u2026`, "Click again to delete", async () => {
+      const r = await rpc(cfg.del);
+      if (!r || !r.ok) {
+        msg.textContent = "Couldn't delete: " + ((r && r.error) || "unknown error");
+        msg.style.display = "";
+      }
+    });
+    row.append(save, revert, detach, del);
+    bar.append(top, row, msg, fix);
+    linkRefs[kind] = { el: bar, status, save };
+    refreshLinkStatus();
+    return bar;
+  }
+
+  function buildPersonaChip(block) {
+    const card = el("div", "cp-card");
+    const n = block.persona.addons.length;
+    card.appendChild(el("div", "cp-card-head", block.persona.mode === "append" ? "Persona draft: add-ons added" : "Persona draft updated"));
+    card.appendChild(el("div", "cp-card-keys", `${block.persona.name || "Persona"}${n ? ` \u00B7 ${n} add-on${n === 1 ? "" : "s"}` : ""}`));
+    const row = el("div", "cp-card-actions");
+    row.appendChild(
+      textBtn("Open persona draft", true, () => {
+        draftTab = "persona";
+        setDraftOpen(true);
+        renderDraftView();
+      }),
+    );
+    card.appendChild(row);
+    return card;
+  }
+
+  function requestPersonaDraft() {
+    if (busy) return;
+    if (draftOpen && !(full && fullBoth)) setDraftOpen(false);
+    if (ctxOpen && !(full && fullBoth)) setCtxOpen(false);
+    const pr = draft && draft.persona;
+    const has = pr && (pr.name || pr.description || (pr.addons || []).length);
+    const text = has ? "Redo the persona draft from what we've discussed, updating it." : "Draft a persona from everything we've discussed.";
+    if (history.length === 0) autoNameSession(text);
+    const prior = history.slice();
+    history.push({ role: "user", content: text });
+    saveHistory();
+    generate(text, prior, false, "persona");
+  }
+
+  function renderPersonaPanel() {
+    if (!draft) draft = { fields: {}, created: null, base: null, book: null, persona: null };
+    if (!draft.persona) draft.persona = { name: "", title: "", description: "", addons: [], created: null };
+    const pr = draft.persona;
+    const empty = !pr.name && !pr.title && !pr.description && !pr.addons.length && !pr.created;
+    const send = () => ctx.sendToBackend({ type: "persona_edit", persona: pr });
+    const grow = (ta, max) => {
+      const fit = () => {
+        ta.style.height = "auto";
+        ta.style.height = Math.min(ta.scrollHeight + 2, Math.round(window.innerHeight * max)) + "px";
+      };
+      ta.addEventListener("input", fit);
+      requestAnimationFrame(fit);
+    };
+
+    if (empty) {
+      const box = el("div", "cp-empty");
+      const ico = el("span", "cp-ico");
+      ico.innerHTML = svg(ICONS.user, 30);
+      box.append(
+        ico,
+        el("div", "cp-empty-title", "No persona draft yet"),
+        el("div", "cp-empty-hint", "Chat about who you want to play as, then draft a persona. You can edit everything, including add-ons, before creating it."),
+        textBtn("Draft a persona from this chat", true, requestPersonaDraft),
+        textBtn("Open an existing persona\u2026", false, () => openPicker("persona", "edit")),
+      );
+      draftView.appendChild(box);
+      return;
+    }
+
+    if (pr.created) {
+      draftView.appendChild(
+        linkBar("persona", pr.created.name, {
+          noun: "persona", save: "persona_save", detach: "persona_unlink",
+          reload: () => rpc({ type: "persona_open", id: pr.created.id }),
+          del: { type: "persona_delete", id: pr.created.id },
+        }),
+      );
+    }
+
+    const nameIn = el("input", "cp-field");
+    nameIn.placeholder = "Persona name";
+    nameIn.style.flex = "none";
+    nameIn.value = pr.name;
+    nameIn.addEventListener("change", () => { pr.name = nameIn.value; send(); });
+    const titleIn = el("input", "cp-field");
+    titleIn.placeholder = "Short title (optional)";
+    titleIn.style.flex = "none";
+    titleIn.value = pr.title;
+    titleIn.addEventListener("change", () => { pr.title = titleIn.value; send(); });
+    const desc = el("textarea", "cp-edit");
+    desc.placeholder = "Description";
+    desc.style.minHeight = "120px";
+    desc.value = pr.description;
+    desc.addEventListener("input", () => { pr.description = desc.value; upTotal(); });
+    desc.addEventListener("change", () => { pr.description = desc.value; send(); });
+    grow(desc, 0.5);
+    draftView.append(nameIn, titleIn, desc);
+
+    const totalEl = el("span", "cp-dim");
+    const upTotal = () => {
+      const tok = est(pr.name + pr.title + pr.description) + pr.addons.reduce((a, x) => a + (x.enabled ? est(x.label + x.content) : 0), 0);
+      totalEl.textContent = `${pr.addons.length} add-on${pr.addons.length === 1 ? "" : "s"} \u00B7 ~${fmt(tok)} tokens (enabled add-ons)`;
+    };
+
+    const list = el("div", "cp-bentries");
+    pr.addons.forEach((a, idx) => {
+      const box = el("div", "cp-bentry");
+      const top = el("div", "cp-row");
+      const cb = el("input");
+      cb.type = "checkbox";
+      cb.checked = a.enabled !== false;
+      cb.title = "Add-on switched on";
+      cb.addEventListener("change", () => { a.enabled = cb.checked; send(); upTotal(); });
+      const li = el("input", "cp-field");
+      li.placeholder = "Add-on label";
+      li.value = a.label;
+      li.addEventListener("change", () => { a.label = li.value; send(); upTotal(); });
+      const rm = actBtn(ICONS.trash, "Remove add-on", () => {
+        pr.addons.splice(idx, 1);
+        send();
+        renderDraftView();
+      });
+      top.append(cb, li, rm);
+      const ta = el("textarea", "cp-edit");
+      ta.value = a.content;
+      ta.style.minHeight = "70px";
+      ta.addEventListener("input", () => { a.content = ta.value; upTotal(); });
+      ta.addEventListener("change", () => { a.content = ta.value; send(); });
+      grow(ta, 0.5);
+      box.append(top, ta);
+      list.appendChild(box);
+    });
+    draftView.appendChild(list);
+
+    const tools = el("div", "cp-card-actions");
+    tools.appendChild(
+      textBtn("Add add-on", false, () => {
+        const id = globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : "a" + Date.now().toString(36);
+        pr.addons.push({ id, label: "", content: "", enabled: true });
+        send();
+        renderDraftView();
+      }),
+    );
+    if (!pr.created) tools.appendChild(textBtn("Draft again from chat", false, requestPersonaDraft));
+    draftView.appendChild(tools);
+    draftView.appendChild(totalEl);
+    upTotal();
+
+    if (!pr.created) {
+      const err = el("div", "cp-card-err");
+      err.style.display = "none";
+      const foot = el("div", "cp-card-actions");
+      let armed = false;
+      const create = textBtn("Create persona", true, async () => {
+        create.disabled = true;
+        err.style.display = "none";
+        const r = await rpc({ type: "persona_create" });
+        if (!r || !r.ok) {
+          create.disabled = false;
+          err.textContent = "Couldn't create it: " + ((r && r.error) || "unknown error");
+          err.style.display = "";
+        }
+      });
+      const clear = textBtn("Clear draft", false, () => {
+        if (!armed) {
+          armed = true;
+          clear.textContent = "Click again to clear";
+          setTimeout(() => { armed = false; clear.textContent = "Clear draft"; }, 4000);
+          return;
+        }
+        ctx.sendToBackend({ type: "persona_clear" });
+      });
+      foot.append(create, clear);
+      draftView.append(foot, err);
+    }
   }
 
   function requestBookDraft(more) {
@@ -1625,37 +1948,6 @@ export function setup(ctx) {
     const bk = draft.book;
     draftView.classList.toggle("bhints", bookHints);
 
-    if (bk.created) {
-      const done = el("div", "cp-empty");
-      const ico = el("span", "cp-ico");
-      ico.innerHTML = svg(ICONS.book, 30);
-      const err = el("div", "cp-card-err");
-      err.style.display = "none";
-      const undo = textBtn("Undo (delete the lorebook)", false, async () => {
-        undo.disabled = true;
-        const r = await rpc({ type: "book_undo", id: bk.created.id });
-        if (!r || !r.ok) {
-          undo.disabled = false;
-          err.textContent = "Couldn't undo: " + ((r && r.error) || "unknown error");
-          err.style.display = "";
-        }
-      });
-      done.append(
-        ico,
-        el("div", "cp-empty-title", `Created \u201C${bk.created.name}\u201D`),
-        el(
-          "div",
-          "cp-empty-hint",
-          `${bk.created.count} entries. Attach it to a character or chat from Lumiverse's World Book panel, or switch it on globally from there.`,
-        ),
-        textBtn("Start a new draft", true, () => ctx.sendToBackend({ type: "book_clear" })),
-        undo,
-        err,
-      );
-      draftView.appendChild(done);
-      return;
-    }
-
     if (!bk.entries.length && !bk.name) {
       const empty = el("div", "cp-empty");
       const ico = el("span", "cp-ico");
@@ -1665,11 +1957,21 @@ export function setup(ctx) {
         el("div", "cp-empty-title", "No lorebook draft yet"),
         el("div", "cp-empty-hint", "Chat about your world, then draft a lorebook. Every entry shows up here so you can edit it before creating the book."),
         textBtn("Draft a lorebook from this chat", true, () => requestBookDraft(false)),
+        textBtn("Open an existing lorebook\u2026", false, () => openPicker("lorebook", "edit")),
       );
       draftView.appendChild(empty);
       return;
     }
 
+    if (bk.created) {
+      draftView.appendChild(
+        linkBar("book", bk.created.name, {
+          noun: "lorebook", save: "book_save", detach: "book_unlink",
+          reload: () => rpc({ type: "book_open", id: bk.created.id }),
+          del: { type: "book_undo", id: bk.created.id },
+        }),
+      );
+    }
     const nameIn = el("input", "cp-field");
     nameIn.placeholder = "Lorebook name";
     nameIn.style.flex = "none";
@@ -1963,6 +2265,11 @@ export function setup(ctx) {
     );
     draftView.appendChild(tools);
 
+    if (bk.created) {
+      draftView.appendChild(totalEl);
+      upTotal();
+      return;
+    }
     const act = el("label", "cp-check");
     const actCb = el("input");
     actCb.type = "checkbox";
@@ -1997,19 +2304,28 @@ export function setup(ctx) {
 
   function renderDraftView() {
     draftView.replaceChildren();
-    if (settings.bookMaker !== false) {
+    const tabDefs = [
+      ["card", "Card", settings.cardMaker !== false],
+      ["book", "Lorebook", settings.bookMaker !== false],
+      ["persona", "Persona", settings.personaMaker !== false],
+    ].filter((t) => t[2]);
+    if (tabDefs.length && !tabDefs.some((t) => t[0] === draftTab)) draftTab = tabDefs[0][0];
+    if (tabDefs.length > 1) {
       const tabs = el("div", "cp-tabs");
-      for (const [id, label] of [["card", "Card"], ["book", "Lorebook"]]) {
+      for (const [id, label] of tabDefs) {
         const b = el("button", "cp-tab" + (draftTab === id ? " on" : ""), label);
         b.addEventListener("click", () => { draftTab = id; renderDraftView(); });
         tabs.appendChild(b);
       }
       draftView.appendChild(tabs);
-    } else {
-      draftTab = "card";
     }
+    linkRefs.card = linkRefs.book = linkRefs.persona = null;
     if (draftTab === "book") {
       renderBookPanel();
+      return;
+    }
+    if (draftTab === "persona") {
+      renderPersonaPanel();
       return;
     }
     const f = (draft && draft.fields) || {};
@@ -2032,6 +2348,16 @@ export function setup(ctx) {
     });
     head.append(el("span", "cp-sec-name", "Card draft"), tpl);
     draftView.appendChild(head);
+
+    if (created) {
+      draftView.appendChild(
+        linkBar("card", created.name, {
+          noun: "card", save: "card_save", detach: "card_detach",
+          reload: () => rpc({ type: "card_reload" }),
+          del: { type: "card_undo" },
+        }),
+      );
+    }
 
     if (draft && draft.base) {
       const vb = el("div", "cp-vbase");
@@ -2190,12 +2516,8 @@ export function setup(ctx) {
         draftView.appendChild(tg);
       }
       const area = el("div", "cp-card-actions");
-      if (created) {
-        area.appendChild(el("span", "cp-dim", `Created “${created.name}”`));
-        area.appendChild(textBtn("Undo (delete)", false, () => { draftConfirm = "undo"; renderDraftView(); }));
-      }
       area.appendChild(
-        textBtn(created ? "Create another" : "Create card", true, () => { draftConfirm = "create"; renderDraftView(); }),
+        textBtn(created ? "Save as a new card" : "Create card", !created, () => { draftConfirm = "create"; renderDraftView(); }),
       );
       area.appendChild(textBtn("Draft again from chat", false, requestCardDraft));
       if (created) {
@@ -2940,7 +3262,7 @@ export function setup(ctx) {
     if (ctxMsgs) ctxView.appendChild(pickGroupEl());
     if (convo.length) {
       ctxView.appendChild(
-        secEl({ id: "convo", label: `Copilot conversation (${convo.length})`, text: convoText() }, total),
+        secEl({ id: "convo", label: `Marginalia conversation (${convo.length})`, text: convoText() }, total),
       );
     }
   }
@@ -2992,6 +3314,8 @@ export function setup(ctx) {
     editCb.checked = settings.chatEdits !== false;
     mkCb.checked = settings.cardMaker !== false;
     bookCb.checked = settings.bookMaker !== false;
+    personaCb.checked = settings.personaMaker !== false;
+    autoCb.checked = settings.autoSave === true;
     tplSelect.value = settings.cardTemplate || "oc";
     renderExampleSelect();
     notesTa.value = settings.cardNotes || "";
@@ -3068,6 +3392,8 @@ export function setup(ctx) {
   editCb.addEventListener("change", () => { settings.chatEdits = editCb.checked; saveSettings(); });
   mkCb.addEventListener("change", () => { settings.cardMaker = mkCb.checked; saveSettings(); updateCardBtn(); });
   bookCb.addEventListener("change", () => { settings.bookMaker = bookCb.checked; saveSettings(); renderDraftView(); });
+  personaCb.addEventListener("change", () => { settings.personaMaker = personaCb.checked; saveSettings(); updateCardBtn(); renderDraftView(); });
+  autoCb.addEventListener("change", () => { settings.autoSave = autoCb.checked; saveSettings(); refreshLinkStatus(); });
   tplSelect.addEventListener("change", () => { settings.cardTemplate = tplSelect.value; saveSettings(); renderExampleSelect(); });
   exSelect.addEventListener("change", () => {
     settings.cardExamples = { ...(settings.cardExamples || {}), [settings.cardTemplate || "oc"]: exSelect.value };
@@ -3094,7 +3420,7 @@ export function setup(ctx) {
   // ---------- assistant voice ----------
   function updatePlaceholder() {
     const dv = defaultVoices[settings.voice];
-    const name = dv ? dv.name : "Copilot";
+    const name = dv ? dv.name : "Marginalia";
     input.placeholder =
       settings.mode === "general" || !hasChat ? `Ask ${name} anything…` : `Ask ${name} about the roleplay…`;
   }
@@ -3669,6 +3995,7 @@ export function setup(ctx) {
   function buildCard(i, k, block) {
     if (block.kind === "draft") return buildDraftChip(block);
     if (block.kind === "book") return buildBookChip(block);
+    if (block.kind === "persona") return buildPersonaChip(block);
     if (block.kind === "preset") return buildPresetCard(i, k, block);
     if (block.kind === "chat") return buildChatCard(i, k, block);
     const m = history[i];
@@ -3812,7 +4139,7 @@ export function setup(ctx) {
     if (!currentBubble) return;
     const p = parseProposals(contBase ? joinContinuation(contBase, assistantText) : assistantText);
     let t = p.text;
-    const open = t.search(/<(lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit)\b/i);
+    const open = t.search(/<(lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|persona_draft)\b/i);
     if (open >= 0) t = t.slice(0, open).trimEnd();
     currentBubble.innerHTML =
       renderMarkdown(t) + (open >= 0 ? '<p class="cp-dim">drafting a proposal…</p>' : "");
@@ -3877,7 +4204,7 @@ export function setup(ctx) {
     }
     log.scrollTop = log.scrollHeight;
     lastTokenAt = Date.now();
-    ctx.sendToBackend({ type: "send", reqId, text, history: prior.slice(-200), cardForce: force === true || force === "card", bookForce: force === "book", cont: !!cont });
+    ctx.sendToBackend({ type: "send", reqId, text, history: prior.slice(-200), cardForce: force === true || force === "card", bookForce: force === "book", personaForce: force === "persona", cont: !!cont });
   }
 
   const CONTINUE_PROMPT =
@@ -3915,6 +4242,7 @@ export function setup(ctx) {
       for (const b of parseProposals(finalText).blocks) {
         if (b.kind === "draft") ctx.sendToBackend({ type: "draft_merge", fields: b.fields });
         if (b.kind === "book") ctx.sendToBackend({ type: "book_merge", book: b.book });
+        if (b.kind === "persona") ctx.sendToBackend({ type: "persona_merge", persona: b.persona });
       }
     }
     contIdx = -1;
@@ -4058,6 +4386,11 @@ export function setup(ctx) {
       case "card_undone":
       case "card_list":
       case "book_created":
+      case "book_saved":
+      case "card_saved":
+      case "persona_saved":
+      case "persona_created":
+      case "persona_deleted":
       case "book_undone":
       case "preset_list":
       case "preset_lookup":
@@ -4084,6 +4417,7 @@ export function setup(ctx) {
         draft = p.draft || null;
         updateCardBtn();
         if (draftOpen && !p.quiet) renderDraftView();
+        else refreshLinkStatus();
         requestPreview();
         break;
       case "gen_state":

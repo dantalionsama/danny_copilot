@@ -1,4 +1,4 @@
-const DEFAULT_SYSTEM = `You are Copilot, an out-of-character (OOC) assistant for a roleplay writer.
+const DEFAULT_SYSTEM = `You are Marginalia, an out-of-character (OOC) assistant for a roleplay writer.
 Help with brainstorming, plot ideas, character analysis, lore and scene review.
 Never write dialogue or actions for the user's character, and never continue the roleplay.
 Be concise and direct.`;
@@ -52,6 +52,25 @@ content:
 the complete new text of that block
 </preset_edit>
 Rules: never change anything the writer didn't ask for; keep macros like {{char}}, {{user}} and {{getvar::x}} exactly as they are; give the full replacement text of the block, not a fragment. The writer reviews a diff and approves each change, so only propose edits when asked or when the fix is clear.`;
+
+const PERSONA_INTENT_RE = /\b(make|create|write|draft|build|generate)\b[^\n.!?]{0,40}\bpersonas?\b/i;
+
+const PERSONA_RULES = `PERSONA MAKER: when the writer asks you to create or rewrite a persona (the character the writer plays as), write it as a persona_draft block at the end of your reply. The app shows it in a draft panel where the writer edits everything before creating it. Exact format:
+<persona_draft>
+@@name
+Persona name
+@@title
+Short tagline
+@@description
+Plain description of who they are.
+@@addon Add-on label
+Optional extra block of information.
+</persona_draft>
+Rules:
+- Description: plain facts in short sentences (appearance, personality, how they act around others). No purple prose, no metaphors, say each thing once. Aim for 80-200 words.
+- Add-ons are optional modules the writer can switch on or off (for example Background, Relationships, Abilities, Secrets). Put anything long or situational in an add-on instead of the description. 0-5 add-ons, 40-150 words each, no repeats of the description.
+- To change a persona, write the full block again. To add add-ons without touching the rest, add the line "@@mode append" first inside the block.
+- Write one short reply first, then the block.`;
 
 const CARD_INTENT_RE = /\b(make|create|write|draft|build|generate|turn|compile)\b[^\n]{0,80}\bcard\b/i;
 
@@ -218,6 +237,8 @@ const DEFAULTS = {
   bookMaker: true,
   panelL: 0,
   panelR: 0,
+  autoSave: false,
+  personaMaker: true,
 };
 
 let controller = null;
@@ -301,6 +322,8 @@ function cleanSettings(s) {
     o.chatEdits = s.chatEdits !== false;
     if (["small", "medium", "large"].includes(s.fontSize)) o.fontSize = s.fontSize;
     o.bookMaker = s.bookMaker !== false;
+    o.personaMaker = s.personaMaker !== false;
+    o.autoSave = s.autoSave === true;
     for (const k of ["panelL", "panelR"]) {
       const pw = Number(s[k]);
       if (Number.isFinite(pw)) o[k] = pw <= 0 ? 0 : Math.max(240, Math.min(1400, Math.round(pw)));
@@ -619,7 +642,7 @@ const tok4 = (s) => Math.ceil(String(s || "").length / 4);
 
 function needPresets() {
   if (!spindle.presets) {
-    throw new Error("Danny Copilot doesn't have the presets permission yet. Approve it in the extension's permissions.");
+    throw new Error("Marginalia doesn't have the presets permission yet. Approve it in the extension's permissions.");
   }
 }
 
@@ -749,7 +772,7 @@ const draftPath = (key, sid) => `copilot_draft_${san(key)}_${san(sid)}.json`;
 function emptyDraft() {
   const fields = {};
   for (const k of CARD_FIELDS) fields[k] = "";
-  return { fields, created: null, base: null, book: { name: "", description: "", entries: [], created: null } };
+  return { fields, created: null, base: null, snap: null, book: { name: "", description: "", entries: [], created: null, snap: null }, persona: cleanPersona(null) };
 }
 
 const ES_DEFAULTS = {
@@ -819,14 +842,128 @@ function cleanBook(raw) {
     if (!e || typeof e !== "object") continue;
     const keys = (Array.isArray(e.keys) ? e.keys : []).map((k) => clip(String(k).trim(), 100)).filter(Boolean).slice(0, 30);
     out.entries.push({
-      id: san(e.id || "").slice(0, 40) || newId(), title: clip(e.title, 200), keys, content: clip(e.content, 12000),
+      id: san(e.id || "").slice(0, 40) || newId(), entryId: typeof e.entryId === "string" ? e.entryId.slice(0, 100) : "",
+      title: clip(e.title, 200), keys, content: clip(e.content, 60000),
       settings: cleanEntrySettings(e.settings), why: clip(e.why, 300),
     });
   }
   const c = raw.created;
   if (c && typeof c.id === "string") out.created = { id: c.id.slice(0, 100), name: clip(c.name, 200), count: Number(c.count) || 0 };
+  const sn = raw.snap;
+  if (sn && Array.isArray(sn.entries)) {
+    out.snap = {
+      name: clip(sn.name, 200), description: clip(sn.description, 600),
+      entries: sn.entries.slice(0, 400).map((x) => ({ entryId: clip(x.entryId, 100), sig: clip(x.sig, 200), title: clip(x.title, 200) })),
+    };
+  }
   return out;
 }
+
+// ---------- linked editing: signatures, snapshots and unsaved-change counts ----------
+const hashStr = (str) => {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36) + ":" + str.length;
+};
+const entrySig = (e) => hashStr(JSON.stringify([e.title, e.keys, e.content, e.settings]));
+
+function entryFromLive(le) {
+  return {
+    id: newId(), entryId: String(le.id), title: String(le.comment || ""),
+    keys: Array.isArray(le.key) ? le.key.filter(Boolean).map(String) : [], content: String(le.content || ""),
+    settings: cleanEntrySettings({
+      constant: le.constant, secondary: le.keysecondary, position: le.position, depth: le.depth, role: le.role,
+      order: le.order_value, priority: le.priority, probability: le.use_probability ? le.probability : 100, scanDepth: le.scan_depth,
+      preventRecursion: le.prevent_recursion, excludeRecursion: le.exclude_recursion, delayUntilRecursion: le.delay_until_recursion,
+      sticky: le.sticky, cooldown: le.cooldown, delay: le.delay,
+    }),
+    why: "",
+  };
+}
+
+function bookEntryInput(e) {
+  const st = e.settings || cleanEntrySettings(null);
+  const input = {
+    key: e.keys, content: e.content, comment: e.title || "Untitled entry", disabled: false,
+    constant: st.constant, order_value: st.order, priority: st.priority, position: st.position, depth: st.depth,
+    probability: st.probability, use_probability: st.probability < 100,
+    prevent_recursion: st.preventRecursion, exclude_recursion: st.excludeRecursion, delay_until_recursion: st.delayUntilRecursion,
+    sticky: st.sticky, cooldown: st.cooldown, delay: st.delay,
+    keysecondary: st.secondary, selective: st.secondary.length > 0,
+  };
+  if (st.position === 4) input.role = st.role;
+  if (st.scanDepth !== null) input.scan_depth = st.scanDepth;
+  return input;
+}
+
+function bookSnapFrom(b) {
+  return {
+    name: b.name, description: b.description,
+    entries: b.entries.filter((e) => e.entryId).map((e) => ({ entryId: e.entryId, sig: entrySig(e), title: e.title })),
+  };
+}
+
+// pull the managed fields from the live entries into the draft entries that are linked to them
+function syncBookFromLive(b, liveEntries) {
+  const byId = new Map(liveEntries.map((le) => [String(le.id), le]));
+  for (const e of b.entries) {
+    const le = e.entryId && byId.get(e.entryId);
+    if (!le) continue;
+    const f = entryFromLive(le);
+    e.title = f.title; e.keys = f.keys; e.content = f.content; e.settings = f.settings;
+  }
+  b.snap = bookSnapFrom(b);
+}
+
+function bookDirty(b) {
+  if (!b.created || !b.snap) return 0;
+  let n = b.name !== b.snap.name || b.description !== b.snap.description ? 1 : 0;
+  const sn = new Map(b.snap.entries.map((x) => [x.entryId, x.sig]));
+  const keep = new Set();
+  for (const e of b.entries) {
+    if (!e.entryId) n++;
+    else {
+      keep.add(e.entryId);
+      if (sn.get(e.entryId) !== entrySig(e)) n++;
+    }
+  }
+  for (const id of sn.keys()) if (!keep.has(id)) n++;
+  return n;
+}
+
+function cleanPersona(raw) {
+  const out = { name: "", title: "", description: "", addons: [], created: null, snap: null };
+  if (!raw || typeof raw !== "object") return out;
+  out.name = clip(raw.name, 200);
+  out.title = clip(raw.title, 300);
+  out.description = clip(raw.description, 40000);
+  for (const a of (Array.isArray(raw.addons) ? raw.addons : []).slice(0, 40)) {
+    if (!a || typeof a !== "object") continue;
+    out.addons.push({
+      id: clip(a.id, 80) || (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : newId()),
+      label: clip(a.label, 120), content: clip(a.content, 20000), enabled: a.enabled !== false,
+    });
+  }
+  const c = raw.created;
+  if (c && typeof c.id === "string") out.created = { id: c.id.slice(0, 100), name: clip(c.name, 200) };
+  if (raw.snap && typeof raw.snap.sig === "string") out.snap = { sig: raw.snap.sig.slice(0, 80) };
+  return out;
+}
+const personaSig = (p) => hashStr(JSON.stringify([p.name, p.title, p.description, p.addons.map((a) => [a.id, a.label, a.content, a.enabled])]));
+const personaDirty = (p) => (p.created && p.snap && personaSig(p) !== p.snap.sig ? 1 : 0);
+function personaFromLive(live) {
+  const meta = live.metadata && typeof live.metadata === "object" ? live.metadata : {};
+  return cleanPersona({
+    name: live.name, title: live.title, description: live.description,
+    addons: (Array.isArray(meta.addons) ? meta.addons : []).filter((a) => a && typeof a === "object").map((a) => ({
+      id: String(a.id || ""), label: String(a.label || ""), content: String(a.content || ""), enabled: a.enabled !== false,
+    })),
+  });
+}
+const personaDraftText = (p) =>
+  [`@@name\n${p.name}`, `@@title\n${p.title}`, `@@description\n${p.description}`, ...p.addons.map((a) => `@@addon ${a.label}\n${a.content}`)].join("\n");
+
+const cardDirty = (d) => (d.created && d.snap ? CARD_FIELDS.filter((k) => d.fields[k] !== d.snap.fields[k]).length : 0);
 
 function bookDraftText(b) {
   const lines = [`@@name\n${b.name}`, `@@description\n${b.description}`];
@@ -848,6 +985,12 @@ function cleanDraft(raw) {
   const b = raw && raw.base;
   if (b && typeof b.id === "string") d.base = { id: b.id.slice(0, 100), name: clip(b.name, 200) };
   d.book = cleanBook(raw && raw.book);
+  d.persona = cleanPersona(raw && raw.persona);
+  const sf = raw && raw.snap && raw.snap.fields;
+  if (sf && typeof sf === "object") {
+    d.snap = { fields: {} };
+    for (const k of CARD_FIELDS) d.snap.fields[k] = typeof sf[k] === "string" ? sf[k].slice(0, k === "name" ? 200 : 40000) : "";
+  }
   return d;
 }
 
@@ -868,16 +1011,135 @@ async function getDraft(userId, key, sid) {
 
 async function saveDraft(userId, d) {
   try {
-    await spindle.userStorage.setJson(draftPath(d.key, d.sid), { fields: d.fields, created: d.created, base: d.base, book: d.book }, { userId });
+    await spindle.userStorage.setJson(draftPath(d.key, d.sid), { fields: d.fields, created: d.created, base: d.base, book: d.book, persona: d.persona, snap: d.snap }, { userId });
   } catch (e) {
     spindle.log.warn("[Copilot] save draft failed: " + e.message);
   }
 }
 
 const draftHas = (d) => CARD_FIELDS.some((k) => d.fields[k].trim());
-const lightDraft = (d) => ({ fields: d.fields, created: d.created, base: d.base, book: d.book });
+const lightDraft = (d) => ({
+  fields: d.fields, created: d.created, base: d.base, book: d.book, persona: d.persona, snap: d.snap,
+  dirty: { card: cardDirty(d), book: bookDirty(d.book), persona: personaDirty(d.persona) },
+});
 const draftText = (d) =>
   CARD_FIELDS.filter((k) => d.fields[k].trim()).map((k) => `@@${k}\n${d.fields[k].trim()}`).join("\n");
+
+const cardTags = (f) => [...new Set([...f.tags.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 30), "danny-copilot"])];
+const cardAlts = (f) => f.alternate_greetings.split(/\n\s*-{3,}\s*\n/).map((x) => x.trim()).filter(Boolean).slice(0, 10);
+const cardInput = (f) => ({
+  name: f.name.trim(), description: f.description, scenario: f.scenario, first_mes: f.first_message,
+  creator_notes: f.creator_notes, tags: cardTags(f), alternate_greetings: cardAlts(f),
+});
+const cardLiveFields = (c) => ({
+  name: String(c.name || ""), description: String(c.description || ""), scenario: String(c.scenario || ""),
+  first_message: String(c.first_mes || ""), creator_notes: String(c.creator_notes || ""),
+  tags: (Array.isArray(c.tags) ? c.tags : []).filter((t) => t !== "danny-copilot").join(", "),
+  alternate_greetings: (Array.isArray(c.alternate_greetings) ? c.alternate_greetings : []).join("\n---\n"),
+});
+
+async function saveCard(userId, d, opts) {
+  if (!d.created) throw new Error("There's no linked card to save to.");
+  const f = d.fields;
+  if (!f.name.trim()) throw new Error("The card needs a name.");
+  const live = await spindle.characters.get(d.created.id, userId);
+  if (!live) throw new Error("That card no longer exists. Detach it, then create it again.");
+  if (!opts.force && d.snap) {
+    const lf = cardLiveFields(live);
+    const diffs = CARD_FIELDS.filter((k) => lf[k].trim() !== (d.snap.fields[k] || "").trim());
+    if (diffs.length) return { ok: false, conflict: true, items: diffs.map((k) => k.replace("_", " ")) };
+  }
+  if (typeof spindle.characters.update !== "function") throw new Error("This version of Lumiverse can't update cards from extensions.");
+  await spindle.characters.update(d.created.id, cardInput(f), userId);
+  d.created.name = f.name.trim();
+  d.snap = { fields: { ...f } };
+  await saveDraft(userId, d);
+  spindle.sendToFrontend({ type: "draft", draft: lightDraft(d), quiet: true }, userId);
+  return { ok: true };
+}
+
+async function saveBook(userId, d, opts) {
+  needWB();
+  const b = d.book;
+  if (!b.created) throw new Error("There's no linked lorebook to save to.");
+  if (!b.snap) throw new Error("This lorebook was created before linked editing existed. Detach it, then use Open lorebook to edit the real one.");
+  const bookId = b.created.id;
+  const live = await listEntries(bookId, userId);
+  const liveById = new Map(live.map((le) => [String(le.id), le]));
+  if (!opts.force && b.snap) {
+    const items = [];
+    for (const x of b.snap.entries) {
+      const le = liveById.get(x.entryId);
+      if (!le) items.push(`${x.title || "An entry"} (deleted in Lumiverse)`);
+      else if (entrySig(entryFromLive(le)) !== x.sig) items.push(x.title || "An entry");
+    }
+    if (items.length) return { ok: false, conflict: true, items: items.slice(0, 8) };
+  }
+  if (b.snap && (b.name !== b.snap.name || b.description !== b.snap.description)) {
+    try {
+      await spindle.world_books.update(bookId, { name: b.name || "Marginalia lorebook", description: b.description || "" }, userId);
+      b.created.name = b.name || b.created.name;
+    } catch (e) {
+      spindle.log.warn("[Copilot] lorebook rename failed: " + e.message);
+    }
+  }
+  const keep = new Set(b.entries.map((e) => e.entryId).filter(Boolean));
+  for (const x of (b.snap && b.snap.entries) || []) {
+    if (!keep.has(x.entryId) && liveById.has(x.entryId)) await spindle.world_books.entries.delete(x.entryId, userId);
+  }
+  for (const e of b.entries) {
+    if (e.entryId && liveById.has(e.entryId)) {
+      if (entrySig(e) !== entrySig(entryFromLive(liveById.get(e.entryId)))) await spindle.world_books.entries.update(e.entryId, bookEntryInput(e), userId);
+    } else {
+      const made = await spindle.world_books.entries.create(bookId, bookEntryInput(e), userId);
+      e.entryId = String(made.id);
+    }
+  }
+  syncBookFromLive(b, await listEntries(bookId, userId));
+  b.created.count = b.entries.length;
+  loreCache.clear();
+  namesCache.clear();
+  await saveDraft(userId, d);
+  spindle.sendToFrontend({ type: "draft", draft: lightDraft(d), quiet: true }, userId);
+  return { ok: true };
+}
+
+async function savePersona(userId, d, opts) {
+  const p = d.persona;
+  if (!p.created) throw new Error("There's no linked persona to save to.");
+  if (!p.name.trim()) throw new Error("The persona needs a name.");
+  const live = await spindle.personas.get(p.created.id, userId);
+  if (!live) throw new Error("That persona no longer exists. Detach it, then create it again.");
+  if (!opts.force && p.snap && personaSig(personaFromLive(live)) !== p.snap.sig) {
+    return { ok: false, conflict: true, items: ["name, title, description or add-ons"] };
+  }
+  const meta = live.metadata && typeof live.metadata === "object" ? { ...live.metadata } : {};
+  const byId = new Map((Array.isArray(meta.addons) ? meta.addons : []).filter((a) => a && a.id).map((a) => [String(a.id), a]));
+  meta.addons = p.addons.map((a, i) => ({ ...(byId.get(a.id) || {}), id: a.id, label: a.label, content: a.content, enabled: a.enabled, sort_order: i }));
+  await spindle.personas.update(p.created.id, { name: p.name.trim(), title: p.title, description: p.description, metadata: meta }, userId);
+  p.created.name = p.name.trim();
+  p.snap = { sig: personaSig(p) };
+  await saveDraft(userId, d);
+  spindle.sendToFrontend({ type: "draft", draft: lightDraft(d), quiet: true }, userId);
+  return { ok: true };
+}
+
+async function autoSave(userId, d, kind) {
+  try {
+    const st = await getSettings(userId);
+    if (!st.autoSave) return;
+    let r = null;
+    if (kind === "card" && d.created) r = await saveCard(userId, d, { force: false });
+    else if (kind === "book" && d.book.created) r = await saveBook(userId, d, { force: false });
+    else if (kind === "persona" && d.persona.created) r = await savePersona(userId, d, { force: false });
+    if (r && !r.ok) {
+      spindle.sendToFrontend({ type: "notice", text: `Auto-save skipped: the ${kind === "book" ? "lorebook" : kind} was changed in Lumiverse. Open Drafts to review.` }, userId);
+    }
+  } catch (e) {
+    spindle.log.warn("[Copilot] auto-save failed: " + e.message);
+    spindle.sendToFrontend({ type: "notice", text: "Auto-save failed: " + e.message }, userId);
+  }
+}
 
 async function activeDraft(userId) {
   const { key } = await resolveKey(userId);
@@ -1044,7 +1306,7 @@ async function loreScopeId(userId) {
 // ---------- lorebook books and entries (for proposals) ----------
 function needWB() {
   if (!spindle.world_books) {
-    throw new Error("Danny Copilot doesn't have the lorebook permission yet. Approve it in the extension's permissions.");
+    throw new Error("Marginalia doesn't have the lorebook permission yet. Approve it in the extension's permissions.");
   }
 }
 
@@ -1385,6 +1647,24 @@ async function buildContext(userId, settings, opts = {}) {
       }
     } catch (e) {
       spindle.log.warn("[Copilot] lorebook maker failed: " + e.message);
+    }
+  }
+
+  // persona maker
+  if (settings.personaMaker) {
+    try {
+      const pkey = sessionKeyFor(settings, active);
+      const psx = await getSessions(pkey, userId);
+      const pd = await getDraft(userId, pkey, psx.active);
+      const hasPersona = !!(pd.persona.name || pd.persona.description || pd.persona.addons.length);
+      if (hasPersona || opts.personaIntent) {
+        sections.push({ id: "personamaker", label: "Persona maker (instructions)", text: PERSONA_RULES });
+        if (hasPersona) {
+          sections.push({ id: "personadraft", label: "Persona draft (current)", text: `CURRENT PERSONA DRAFT. To change it, write the full persona_draft block again.\n${personaDraftText(pd.persona)}` });
+        }
+      }
+    } catch (e) {
+      spindle.log.warn("[Copilot] persona maker failed: " + e.message);
     }
   }
 
@@ -2058,6 +2338,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         }
         await saveDraft(userId, d);
         spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        await autoSave(userId, d, "card");
       } catch (e) {
         spindle.log.warn("[Copilot] draft_merge failed: " + e.message);
       }
@@ -2072,6 +2353,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         d.fields[field] = String(payload.value || "").slice(0, field === "name" ? 200 : 40000);
         await saveDraft(userId, d);
         spindle.sendToFrontend({ type: "draft", draft: lightDraft(d), quiet: true }, userId);
+        await autoSave(userId, d, "card");
       } catch (e) {
         spindle.log.warn("[Copilot] draft_set failed: " + e.message);
       }
@@ -2083,6 +2365,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const d = await activeDraft(userId);
         d.fields = emptyDraft().fields;
         d.created = null;
+        d.snap = null;
         d.base = null;
         await saveDraft(userId, d);
         spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
@@ -2101,6 +2384,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
           if (!c) throw new Error("That card no longer exists.");
           d.fields = emptyDraft().fields;
           d.created = null;
+          d.snap = null;
           d.base = { id, name: clip(c.name, 200) || "Card" };
         } else {
           d.base = null;
@@ -2141,12 +2425,57 @@ spindle.onFrontendMessage(async (payload, userId) => {
           alternate_greetings: alts,
         }, userId);
         d.created = { id: String(c.id), name };
+        d.snap = { fields: { ...f } };
         await saveDraft(userId, d);
         spindle.sendToFrontend({ type: "card_created", rid, ok: true, id: String(c.id), name }, userId);
         spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
       } catch (e) {
         spindle.log.warn("[Copilot] card_create failed: " + e.message);
         spindle.sendToFrontend({ type: "card_created", rid, ok: false, error: e.message }, userId);
+      }
+      break;
+    }
+
+    case "card_save": {
+      const rid = payload.rid;
+      try {
+        const d = await activeDraft(userId);
+        const r = await saveCard(userId, d, { force: payload.force === true });
+        spindle.sendToFrontend({ type: "card_saved", rid, ...r }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] card_save failed: " + e.message);
+        spindle.sendToFrontend({ type: "card_saved", rid, ok: false, error: e.message || "Couldn't save." }, userId);
+      }
+      break;
+    }
+
+    case "card_reload": {
+      const rid = payload.rid;
+      try {
+        const d = await activeDraft(userId);
+        if (!d.created) throw new Error("There's no linked card.");
+        const live = await spindle.characters.get(d.created.id, userId);
+        if (!live) throw new Error("That card no longer exists.");
+        d.fields = cardLiveFields(live);
+        d.snap = { fields: { ...d.fields } };
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        spindle.sendToFrontend({ type: "card_saved", rid, ok: true, reloaded: true }, userId);
+      } catch (e) {
+        spindle.sendToFrontend({ type: "card_saved", rid, ok: false, error: e.message || "Couldn't reload." }, userId);
+      }
+      break;
+    }
+
+    case "card_detach": {
+      try {
+        const d = await activeDraft(userId);
+        d.created = null;
+        d.snap = null;
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] card_detach failed: " + e.message);
       }
       break;
     }
@@ -2178,18 +2507,26 @@ spindle.onFrontendMessage(async (payload, userId) => {
       try {
         const d = await activeDraft(userId);
         const src = payload.book && typeof payload.book === "object" ? payload.book : {};
-        const incoming = cleanBook({ ...src, entries: (Array.isArray(src.entries) ? src.entries : []).slice(0, 60).map((e) => ({ ...e, id: "" })) });
+        const incoming = cleanBook({ ...src, entries: (Array.isArray(src.entries) ? src.entries : []).slice(0, 60).map((e) => ({ ...e, id: "", entryId: "" })) });
         if (payload.book && payload.book.mode === "append") {
           d.book.entries = d.book.entries.concat(incoming.entries).slice(0, 300);
         } else if (incoming.entries.length) {
+          const old = new Map(d.book.entries.filter((x) => x.entryId).map((x) => [x.title.trim().toLowerCase(), x.entryId]));
+          for (const e of incoming.entries) {
+            const k = e.title.trim().toLowerCase();
+            if (old.has(k)) {
+              e.entryId = old.get(k);
+              old.delete(k);
+            }
+          }
           d.book.entries = incoming.entries;
         }
         if (incoming.name) d.book.name = incoming.name;
         if (incoming.description) d.book.description = incoming.description;
-        d.book.created = null;
         await saveDraft(userId, d);
         spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
         await sendPreview(userId);
+        await autoSave(userId, d, "book");
       } catch (e) {
         spindle.log.warn("[Copilot] book_merge failed: " + e.message);
       }
@@ -2200,12 +2537,210 @@ spindle.onFrontendMessage(async (payload, userId) => {
       try {
         const d = await activeDraft(userId);
         const nb = cleanBook(payload.book);
-        d.book = { ...nb, created: d.book.created };
+        d.book = { ...nb, created: d.book.created, snap: d.book.snap };
         await saveDraft(userId, d);
         spindle.sendToFrontend({ type: "draft", draft: lightDraft(d), quiet: true }, userId);
         await sendPreview(userId);
+        await autoSave(userId, d, "book");
       } catch (e) {
         spindle.log.warn("[Copilot] book_edit failed: " + e.message);
+      }
+      break;
+    }
+
+    case "book_save": {
+      const rid = payload.rid;
+      try {
+        const d = await activeDraft(userId);
+        const r = await saveBook(userId, d, { force: payload.force === true });
+        spindle.sendToFrontend({ type: "book_saved", rid, ...r }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] book_save failed: " + e.message);
+        spindle.sendToFrontend({ type: "book_saved", rid, ok: false, error: e.message || "Couldn't save." }, userId);
+      }
+      break;
+    }
+
+    case "book_open": {
+      const rid = payload.rid;
+      try {
+        needWB();
+        const id = String(payload.id || "");
+        const bk = await spindle.world_books.get(id, userId);
+        if (!bk) throw new Error("That lorebook no longer exists.");
+        const live = await listEntries(id, userId);
+        if (live.length > 300) throw new Error("This lorebook has more than 300 entries, which is more than the editor can hold.");
+        const d = await activeDraft(userId);
+        d.book = cleanBook({ name: bk.name, description: bk.description || "", entries: live.map(entryFromLive), created: { id, name: bk.name, count: live.length } });
+        d.book.snap = bookSnapFrom(d.book);
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        spindle.sendToFrontend({ type: "book_saved", rid, ok: true, reloaded: true }, userId);
+        await sendPreview(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] book_open failed: " + e.message);
+        spindle.sendToFrontend({ type: "book_saved", rid, ok: false, error: e.message || "Couldn't open that lorebook." }, userId);
+      }
+      break;
+    }
+
+    case "book_unlink": {
+      try {
+        const d = await activeDraft(userId);
+        d.book.created = null;
+        d.book.snap = null;
+        for (const e of d.book.entries) e.entryId = "";
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] book_unlink failed: " + e.message);
+      }
+      break;
+    }
+
+    case "persona_merge": {
+      try {
+        const d = await activeDraft(userId);
+        const src = payload.persona && typeof payload.persona === "object" ? payload.persona : {};
+        const inc = cleanPersona({ ...src, addons: (Array.isArray(src.addons) ? src.addons : []).map((a) => ({ ...a, id: "" })) });
+        const p = d.persona;
+        if (inc.name) p.name = inc.name;
+        if (inc.title) p.title = inc.title;
+        if (inc.description) p.description = inc.description;
+        if (inc.addons.length) {
+          if (src.mode === "append") p.addons = p.addons.concat(inc.addons).slice(0, 40);
+          else {
+            const old = new Map(p.addons.map((a) => [a.label.trim().toLowerCase(), a]));
+            p.addons = inc.addons.map((a) => {
+              const o = old.get(a.label.trim().toLowerCase());
+              return o ? { ...a, id: o.id, enabled: o.enabled } : a;
+            });
+          }
+        }
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        await sendPreview(userId);
+        await autoSave(userId, d, "persona");
+      } catch (e) {
+        spindle.log.warn("[Copilot] persona_merge failed: " + e.message);
+      }
+      break;
+    }
+
+    case "persona_edit": {
+      try {
+        const d = await activeDraft(userId);
+        const np = cleanPersona(payload.persona);
+        d.persona = { ...np, created: d.persona.created, snap: d.persona.snap };
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d), quiet: true }, userId);
+        await sendPreview(userId);
+        await autoSave(userId, d, "persona");
+      } catch (e) {
+        spindle.log.warn("[Copilot] persona_edit failed: " + e.message);
+      }
+      break;
+    }
+
+    case "persona_clear": {
+      try {
+        const d = await activeDraft(userId);
+        d.persona = cleanPersona(null);
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        await sendPreview(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] persona_clear failed: " + e.message);
+      }
+      break;
+    }
+
+    case "persona_create": {
+      const rid = payload.rid;
+      try {
+        const d = await activeDraft(userId);
+        const p = d.persona;
+        if (!p.name.trim()) throw new Error("The persona needs a name.");
+        const made = await spindle.personas.create(
+          {
+            name: p.name.trim(), title: p.title, description: p.description,
+            metadata: { addons: p.addons.map((a, i) => ({ id: a.id, label: a.label, content: a.content, enabled: a.enabled, sort_order: i })) },
+          },
+          userId,
+        );
+        p.created = { id: String(made.id), name: p.name.trim() };
+        p.snap = { sig: personaSig(p) };
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        spindle.sendToFrontend({ type: "persona_created", rid, ok: true, id: String(made.id), name: p.name.trim() }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] persona_create failed: " + e.message);
+        spindle.sendToFrontend({ type: "persona_created", rid, ok: false, error: e.message || "Couldn't create the persona." }, userId);
+      }
+      break;
+    }
+
+    case "persona_save": {
+      const rid = payload.rid;
+      try {
+        const d = await activeDraft(userId);
+        const r = await savePersona(userId, d, { force: payload.force === true });
+        spindle.sendToFrontend({ type: "persona_saved", rid, ...r }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] persona_save failed: " + e.message);
+        spindle.sendToFrontend({ type: "persona_saved", rid, ok: false, error: e.message || "Couldn't save." }, userId);
+      }
+      break;
+    }
+
+    case "persona_open": {
+      const rid = payload.rid;
+      try {
+        const id = String(payload.id || "");
+        const live = await spindle.personas.get(id, userId);
+        if (!live) throw new Error("That persona no longer exists.");
+        const d = await activeDraft(userId);
+        const p = personaFromLive(live);
+        p.created = { id, name: live.name };
+        p.snap = { sig: personaSig(p) };
+        d.persona = p;
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        spindle.sendToFrontend({ type: "persona_saved", rid, ok: true, reloaded: true }, userId);
+        await sendPreview(userId);
+      } catch (e) {
+        spindle.sendToFrontend({ type: "persona_saved", rid, ok: false, error: e.message || "Couldn't open that persona." }, userId);
+      }
+      break;
+    }
+
+    case "persona_unlink": {
+      try {
+        const d = await activeDraft(userId);
+        d.persona.created = null;
+        d.persona.snap = null;
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] persona_unlink failed: " + e.message);
+      }
+      break;
+    }
+
+    case "persona_delete": {
+      const rid = payload.rid;
+      try {
+        const d = await activeDraft(userId);
+        const p = d.persona;
+        if (!p.created || p.created.id !== String(payload.id || "")) throw new Error("That isn't the persona linked to this draft.");
+        await spindle.personas.delete(p.created.id, userId);
+        p.created = null;
+        p.snap = null;
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        spindle.sendToFrontend({ type: "persona_deleted", rid, ok: true }, userId);
+      } catch (e) {
+        spindle.sendToFrontend({ type: "persona_deleted", rid, ok: false, error: e.message || "Couldn't delete." }, userId);
       }
       break;
     }
@@ -2232,25 +2767,13 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const b = d.book;
         const entries = b.entries.filter((e) => e.content.trim() || e.title.trim());
         if (!entries.length) throw new Error("There are no entries in the draft yet.");
-        const name = b.name.trim() || "Copilot lorebook";
+        b.entries = entries;
+        const name = b.name.trim() || "Marginalia lorebook";
         const book = await spindle.world_books.create({ name, description: b.description || "" }, userId);
         madeId = book.id;
         for (const e of entries) {
-          const st = e.settings || cleanEntrySettings(null);
-          const input = {
-            key: e.keys, content: e.content, comment: e.title || "Untitled entry", disabled: false,
-            constant: st.constant, order_value: st.order, priority: st.priority, position: st.position, depth: st.depth,
-            probability: st.probability, use_probability: st.probability < 100,
-            prevent_recursion: st.preventRecursion, exclude_recursion: st.excludeRecursion, delay_until_recursion: st.delayUntilRecursion,
-            sticky: st.sticky, cooldown: st.cooldown, delay: st.delay,
-          };
-          if (st.secondary.length) {
-            input.keysecondary = st.secondary;
-            input.selective = true;
-          }
-          if (st.position === 4) input.role = st.role;
-          if (st.scanDepth !== null) input.scan_depth = st.scanDepth;
-          await spindle.world_books.entries.create(book.id, input, userId);
+          const made = await spindle.world_books.entries.create(book.id, bookEntryInput(e), userId);
+          e.entryId = String(made.id);
         }
         let activated = false;
         if (payload.activate === true) {
@@ -2261,7 +2784,8 @@ spindle.onFrontendMessage(async (payload, userId) => {
             spindle.log.warn("[Copilot] activateGlobal failed: " + err.message);
           }
         }
-        d.book.created = { id: book.id, name, count: entries.length };
+        b.created = { id: book.id, name, count: entries.length };
+        syncBookFromLive(b, await listEntries(book.id, userId));
         await saveDraft(userId, d);
         loreCache.clear();
         namesCache.clear();
@@ -2290,6 +2814,8 @@ spindle.onFrontendMessage(async (payload, userId) => {
         if (!d.book.created || d.book.created.id !== id) throw new Error("That isn't the lorebook created from this draft.");
         await spindle.world_books.delete(id, userId);
         d.book.created = null;
+        d.book.snap = null;
+        for (const e of d.book.entries) e.entryId = "";
         await saveDraft(userId, d);
         loreCache.clear();
         namesCache.clear();
@@ -2719,16 +3245,20 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const cardIntent = settings.cardMaker && (cardForce || CARD_INTENT_RE.test(text));
         const bookForce = settings.bookMaker && payload.bookForce === true;
         const bookIntent = settings.bookMaker && (bookForce || BOOK_INTENT_RE.test(text));
-        const llmText = bookForce
+        const personaForce = settings.personaMaker && payload.personaForce === true;
+        const personaIntent = settings.personaMaker && (personaForce || PERSONA_INTENT_RE.test(text));
+        const llmText = personaForce
+          ? `${text}\n\n(Write the persona now: one short reply, then the complete persona_draft block in the exact format from the persona maker instructions.)`
+          : bookForce
           ? `${text}\n\n(Write the lorebook now: one short reply, then the complete lorebook_draft block in the exact format from the lorebook maker instructions.)`
           : cardForce
           ? `${text}\n\n(Write the card now: one short reply, then the complete card_draft block in the exact format from the card maker instructions.)`
           : text;
-        const { sections, images, cardActive } = await buildContext(userId, settings, { forSend: true, cardIntent, bookIntent, text });
+        const { sections, images, cardActive } = await buildContext(userId, settings, { forSend: true, cardIntent, bookIntent, personaIntent, text });
 
         const fullHistory = cleanHistory(payload.history);
         const past = fullHistory
-          .slice(cardActive || bookIntent ? -200 : -40)
+          .slice(cardActive || bookIntent || personaIntent ? -200 : -40)
           .map(({ role, content }) => ({ role, content }));
         const lastContent = images.length
           ? [{ type: "text", text: llmText }, ...images.map((im) => ({ type: "image", data: im.data, mime_type: im.mime }))]
