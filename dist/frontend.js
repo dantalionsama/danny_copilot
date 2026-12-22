@@ -1881,7 +1881,7 @@ export function setup(ctx) {
     const tools = el("div", "cp-card-actions");
     tools.appendChild(
       textBtn("Add add-on", false, () => {
-        const id = globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : "a" + Date.now().toString(36);
+        const id = ctx.uuid.v4();
         pr.addons.push({ id, label: "", content: "", enabled: true });
         send();
         renderDraftView();

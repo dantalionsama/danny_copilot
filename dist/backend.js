@@ -940,7 +940,7 @@ function cleanPersona(raw) {
   for (const a of (Array.isArray(raw.addons) ? raw.addons : []).slice(0, 40)) {
     if (!a || typeof a !== "object") continue;
     out.addons.push({
-      id: clip(a.id, 80) || (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : newId()),
+      id: clip(a.id, 80) || ctx.uuid.v4(),
       label: clip(a.label, 120), content: clip(a.content, 20000), enabled: a.enabled !== false,
     });
   }
