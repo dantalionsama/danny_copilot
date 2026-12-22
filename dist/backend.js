@@ -216,6 +216,8 @@ const DEFAULTS = {
   ctxWindow: 0,
   tightenPct: 30,
   bookMaker: true,
+  panelL: 0,
+  panelR: 0,
 };
 
 let controller = null;
@@ -299,6 +301,10 @@ function cleanSettings(s) {
     o.chatEdits = s.chatEdits !== false;
     if (["small", "medium", "large"].includes(s.fontSize)) o.fontSize = s.fontSize;
     o.bookMaker = s.bookMaker !== false;
+    for (const k of ["panelL", "panelR"]) {
+      const pw = Number(s[k]);
+      if (Number.isFinite(pw)) o[k] = pw <= 0 ? 0 : Math.max(240, Math.min(1400, Math.round(pw)));
+    }
     const tp = Number(s.tightenPct);
     if (Number.isFinite(tp)) o.tightenPct = Math.max(10, Math.min(60, Math.round(tp)));
     const cw = Number(s.ctxWindow);
@@ -620,7 +626,57 @@ function needPresets() {
 // blocks that carry text (structural markers and categories have none)
 const presetTextBlocks = (p) => (Array.isArray(p && p.prompt_order) ? p.prompt_order : []).filter((b) => b && !b.marker);
 
-function presetAttachText(p, blocks) {
+async function presetActiveInfo(presetId, userId) {
+  try {
+    const active = await spindle.chats.getActive(userId);
+    const a = await spindle.presets.getActive(active && active.id ? active.id : undefined, userId);
+    if (a && a.preset_id === presetId) return { states: a.block_states || {}, source: a.source || "none" };
+  } catch (e) {
+    /* fall back to the preset's own flags */
+  }
+  return { states: {}, source: "none" };
+}
+
+// what the writer picked in "Configure Prompt Variables" (saved in metadata.promptVariables, keyed by block id)
+function describeVar(v, cur) {
+  const opts = Array.isArray(v.options) ? v.options : [];
+  const t = String(v.type || "");
+  if (opts.length) {
+    const one = (id) => {
+      const o = opts.find((x) => x.id === id || x.value === id);
+      if (!o) return String(id);
+      const val = o.value != null && String(o.value) !== String(o.id) && String(o.value) !== String(o.label) ? String(o.value) : "";
+      return `${o.label || o.id}${val ? ` -> "${clip(val.replace(/\s+/g, " "), 240)}"` : ""}`;
+    };
+    if (Array.isArray(cur)) return cur.length ? cur.map(one).join("; ") : "(none selected)";
+    return one(cur);
+  }
+  if ((cur === 0 || cur === 1) && !/number|slider|text|select/i.test(t)) return cur === 1 ? "on" : "off";
+  if (cur === "" || cur == null) return "(empty)";
+  return clip(String(cur).replace(/\s+/g, " "), 240);
+}
+
+function presetVarLines(p, states) {
+  const saved = (p.metadata && p.metadata.promptVariables) || {};
+  const lines = [];
+  for (const b of Array.isArray(p.prompt_order) ? p.prompt_order : []) {
+    if (!b || !Array.isArray(b.variables) || !b.variables.length) continue;
+    const on = states[b.id] !== undefined ? states[b.id] : b.enabled;
+    const vals = saved[b.id] || {};
+    for (const v of b.variables) {
+      if (!v || !v.name) continue;
+      const has = Object.prototype.hasOwnProperty.call(vals, v.name);
+      const cur = has ? vals[v.name] : v.defaultValue;
+      const label = v.label && v.label !== v.name ? ` (${v.label})` : "";
+      lines.push(`- ${v.name}${label} = ${describeVar(v, cur)}${has ? "" : " [default]"}${on ? "" : " [its block is off]"}`);
+    }
+  }
+  return lines;
+}
+
+function presetAttachText(p, blocks, info) {
+  const states = (info && info.states) || {};
+  const effective = (b) => (states[b.id] !== undefined ? states[b.id] : b.enabled);
   const all = Array.isArray(p.prompt_order) ? p.prompt_order : [];
   const order = all.map((b) => (b.marker === "category" ? `[Category: ${b.name}]` : b.marker ? `[${b.marker}]` : b.name)).join(" > ");
   let params = "";
@@ -630,8 +686,16 @@ function presetAttachText(p, blocks) {
     params = "";
   }
   const nums = new Map(presetTextBlocks(p).map((b, i) => [b.id, i + 1]));
-  const parts = blocks.map((b) => `## #${nums.get(b.id) || "?"} ${b.name || "Untitled"} (${b.role}, ${b.position}${b.position === "in_history" ? ` depth ${b.depth}` : ""}, ${b.enabled ? "on" : "off"})\n${String(b.content || "").trim()}`);
-  return `Preset: ${p.name}\nBlock order: ${order}\nParameters: ${clip(params, 1500)}\n\n${parts.join("\n\n")}`;
+  const parts = blocks.map((b) => `## #${nums.get(b.id) || "?"} ${b.name || "Untitled"} (${b.role}, ${b.position}${b.position === "in_history" ? ` depth ${b.depth}` : ""}, ${effective(b) ? "on" : "off"})\n${String(b.content || "").trim()}`);
+  const vars = presetVarLines(p, states);
+  const profileNote =
+    info && info.source && !["none", "defaults"].includes(info.source)
+      ? `\nNote: a preset profile bound to this ${info.source} is active. Its saved variable values may differ from the ones listed here.`
+      : "";
+  const varText = vars.length
+    ? `\n\nCurrent prompt variable values (what the writer selected in Configure Prompt Variables; blocks refer to these with {{var::NAME}}, so use these values rather than guessing defaults):${profileNote}\n${clip(vars.join("\n"), 20000)}`
+    : "";
+  return `Preset: ${p.name}\nBlock order: ${order}\nParameters: ${clip(params, 1500)}${varText}\n\n${parts.join("\n\n")}`;
 }
 const CARD_KEYS = [
   "name", "description", "personality", "scenario", "first_mes", "mes_example", "alternate_greetings",
@@ -2408,10 +2472,12 @@ spindle.onFrontendMessage(async (payload, userId) => {
           const p = await spindle.presets.get(id, userId);
           if (!p) throw new Error("That preset no longer exists.");
           const nums = presetTextBlocks(p);
+          const pinfo = await presetActiveInfo(p.id, userId);
           out = {
             name: p.name,
             entries: nums.map((b, i) => ({
-              id: String(b.id), title: `#${i + 1} ${b.name || "Untitled"}`, tokens: tok4(b.content), disabled: !b.enabled,
+              id: String(b.id), title: `#${i + 1} ${b.name || "Untitled"}`, tokens: tok4(b.content),
+              disabled: !(pinfo.states[b.id] !== undefined ? pinfo.states[b.id] : b.enabled),
             })),
           };
         } else if (what === "card") {
@@ -2459,7 +2525,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
           const blocks = presetTextBlocks(p).filter((b) => ids.has(String(b.id)));
           if (!blocks.length) throw new Error("Pick at least one block.");
           name = `Preset: ${p.name} (${blocks.length})`;
-          text = presetAttachText(p, blocks);
+          text = presetAttachText(p, blocks, await presetActiveInfo(p.id, userId));
         } else if (what === "card") {
           const c = await spindle.characters.get(id, userId);
           if (!c) throw new Error("That card no longer exists.");

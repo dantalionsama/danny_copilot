@@ -1,7 +1,7 @@
 const svg = (inner, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 
-const VERSION = "1.5.1";
+const VERSION = "1.5.2";
 const ICONS = {
   tab: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sliders: '<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>',
@@ -155,12 +155,18 @@ const STYLES = `
   .cp-bmeta { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--cp-muted); }
   .cp-bdot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--cp-primary); }
   .cp-bbody { display:flex; flex-direction:column; gap:6px; }
-  .cp-spanel { display:flex; flex-direction:column; gap:10px; padding:10px; border:1px dashed var(--cp-border); border-radius:var(--cp-radius); }
-  .cp-srow { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-  .cp-slabel { font-size:12px; font-weight:600; }
-  .cp-shelp { font-size:11px; line-height:1.35; color:var(--cp-muted); }
-  .cp-srow input[type=number], .cp-srow select { width:100px; flex:none; }
-  .cp-srow input.cp-field { width:150px; flex:none; }
+  .cp-spanel { display:flex; flex-direction:column; gap:12px; padding:10px; border:1px dashed var(--cp-border); border-radius:var(--cp-radius); }
+  .cp-sphead { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .cp-ssec { display:flex; flex-direction:column; gap:6px; }
+  .cp-ssec-title { font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:0.06em; color:var(--cp-muted); }
+  .cp-sgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:6px 18px; }
+  .cp-srow { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:26px; }
+  .cp-stext { min-width:0; }
+  .cp-slabel { font-size:12px; }
+  .cp-shelp { display:none; margin-top:1px; font-size:11px; line-height:1.3; color:var(--cp-muted); }
+  .bhints .cp-shelp { display:block; }
+  .cp-srow input[type=number], .cp-srow select, .cp-srow input.cp-field { width:96px; flex:none; height:26px; font-size:12px; }
+  .cp-srow input.cp-field.sec { width:130px; }
   .cp-swhy { font-size:11px; line-height:1.4; color:var(--cp-muted); }
   .cp-more { display:flex; align-items:center; gap:6px; }
   .cp-more input { width:60px; flex:none; }
@@ -375,8 +381,13 @@ const STYLES = `
   .cp-root.cp-full.wide { display:grid; --lw:0px; --rw:0px;
     grid-template-columns:var(--lw) minmax(0,1fr) var(--rw);
     grid-template-rows:auto auto minmax(0,1fr) auto; }
-  .cp-root.cp-full.wide.showl { --lw:minmax(330px,400px); }
-  .cp-root.cp-full.wide.showr { --rw:minmax(350px,440px); }
+  .cp-root.cp-full.wide.showl { --lw:var(--lwu, minmax(330px,400px)); }
+  .cp-root.cp-full.wide.showr { --rw:var(--rwu, minmax(350px,440px)); }
+  .cp-rz { display:none; position:relative; z-index:5; width:10px; cursor:col-resize; touch-action:none; }
+  .cp-rz::after { content:""; position:absolute; left:50%; top:0; bottom:0; width:2px; transform:translateX(-50%); background:var(--cp-primary); opacity:0; transition:opacity 0.15s; }
+  .cp-rz:hover::after, .cp-rz.drag::after { opacity:0.55; }
+  .cp-full.wide.showl > .cp-rzL { display:block; grid-column:1; grid-row:1 / 5; justify-self:end; margin-right:-5px; }
+  .cp-full.wide.showr > .cp-rzR { display:block; grid-column:3; grid-row:1 / 5; justify-self:start; margin-left:-5px; }
   .cp-full.wide > .cp-top { grid-column:2; grid-row:1; justify-self:center; padding-top:22px; }
   .cp-full.wide > .cp-chatline { grid-column:2; grid-row:2; justify-self:center; }
   .cp-full.wide > .cp-log { grid-column:2; grid-row:3; justify-self:center; }
@@ -798,6 +809,7 @@ export function setup(ctx) {
   const bookSetOpen = new Set(); // entry ids whose settings section is open
   let bookFilter = "";
   let bookMoreN = 10;
+  let bookHints = false;
   const ES_DEF = {
     constant: false, secondary: [], position: 0, depth: 4, role: "system", order: 100, priority: 10, probability: 100,
     scanDepth: null, preventRecursion: false, excludeRecursion: false, delayUntilRecursion: false, sticky: 0, cooldown: 0, delay: 0,
@@ -841,6 +853,8 @@ export function setup(ctx) {
     ctxWindow: 0,
     tightenPct: 30,
     bookMaker: true,
+    panelL: 0,
+    panelR: 0,
   };
   const BASE_SETTINGS = JSON.parse(JSON.stringify(settings));
 
@@ -1609,6 +1623,7 @@ export function setup(ctx) {
     if (!draft) draft = { fields: {}, created: null, base: null, book: null };
     if (!draft.book) draft.book = { name: "", description: "", entries: [], created: null };
     const bk = draft.book;
+    draftView.classList.toggle("bhints", bookHints);
 
     if (bk.created) {
       const done = el("div", "cp-empty");
@@ -1657,10 +1672,12 @@ export function setup(ctx) {
 
     const nameIn = el("input", "cp-field");
     nameIn.placeholder = "Lorebook name";
+    nameIn.style.flex = "none";
     nameIn.value = bk.name;
     nameIn.addEventListener("change", () => { bk.name = nameIn.value; bookSend(); });
     const descIn = el("input", "cp-field");
     descIn.placeholder = "Short description (optional)";
+    descIn.style.flex = "none";
     descIn.value = bk.description;
     descIn.addEventListener("change", () => { bk.description = descIn.value; bookSend(); });
     draftView.append(nameIn, descIn);
@@ -1789,7 +1806,8 @@ export function setup(ctx) {
       };
       const srow = (label, help, ctrl) => {
         const r = el("label", "cp-srow");
-        const t = el("div");
+        r.title = help;
+        const t = el("div", "cp-stext");
         t.append(el("div", "cp-slabel", label), el("div", "cp-shelp", help));
         r.append(t, ctrl);
         return r;
@@ -1833,6 +1851,7 @@ export function setup(ctx) {
       const secIn = el("input", "cp-field");
       secIn.value = (st.secondary || []).join(", ");
       secIn.placeholder = "optional";
+      secIn.classList.add("sec");
       secIn.addEventListener("change", () => {
         st.secondary = secIn.value.split(/[;,]/).map((x) => x.trim()).filter(Boolean).slice(0, 30);
         changed();
@@ -1844,22 +1863,62 @@ export function setup(ctx) {
       ];
       depthRows.forEach((r) => { r.style.display = st.position === 4 ? "" : "none"; });
 
+      const ph = el("div", "cp-sphead");
+      const hintLab = el("label", "cp-check");
+      const hintCb = el("input");
+      hintCb.type = "checkbox";
+      hintCb.className = "cp-hintcb";
+      hintCb.checked = bookHints;
+      hintCb.addEventListener("change", () => {
+        bookHints = hintCb.checked;
+        draftView.classList.toggle("bhints", bookHints);
+        draftView.querySelectorAll(".cp-hintcb").forEach((c) => { c.checked = bookHints; });
+      });
+      hintLab.append(hintCb, el("span", "", "Show hints"));
+      const resetSet = textBtn("Reset to defaults", false, () => {
+        Object.assign(st, JSON.parse(JSON.stringify(ES_DEF)));
+        bookSend();
+        renderDraftView();
+      });
+      resetSet.style.cssText = "height:24px;padding:0 8px;font-size:11px;";
+      ph.append(hintLab, resetSet);
+      panel.appendChild(ph);
       if (e.why) panel.appendChild(el("div", "cp-swhy", "Danny\u2019s reason: " + e.why));
+      const sec = (title, ...rows) => {
+        const g = el("div", "cp-ssec");
+        g.appendChild(el("div", "cp-ssec-title", title));
+        const grid = el("div", "cp-sgrid");
+        grid.append(...rows);
+        g.appendChild(grid);
+        return g;
+      };
       panel.append(
-        srow("Always active", "Sent every message, no keys needed. Costs tokens each time, so save it for short essentials.", cbCtl("constant")),
-        srow("Secondary keys", "The entry only fires if one of these also shows up.", secIn),
-        srow("Position", "Where in the prompt it goes.", selCtl("position", [[0, "Before"], [1, "After"], [4, "At depth"]])),
-        ...depthRows,
-        srow("Order", "Lower goes earlier within its position. Default 100.", numCtl("order", 0, 10000, false)),
-        srow("Priority", "Higher wins when the lorebook budget runs out. Default 10.", numCtl("priority", 0, 1000, false)),
-        srow("Chance %", "How often it fires when its keys match. Default 100.", numCtl("probability", 0, 100, false)),
-        srow("Scan depth", "How many recent messages to check for keys. Empty uses the default.", numCtl("scanDepth", 0, 100, true)),
-        srow("Doesn\u2019t trigger others", "Its text can\u2019t set off other entries.", cbCtl("preventRecursion")),
-        srow("Can\u2019t be triggered by others", "Only the chat can set it off, not other entries\u2019 text.", cbCtl("excludeRecursion")),
-        srow("Only via other entries", "Waits until another entry\u2019s text triggers it. Good for deep lore.", cbCtl("delayUntilRecursion")),
-        srow("Sticky (turns)", "Stays active this many turns after it fires.", numCtl("sticky", 0, 1000, false)),
-        srow("Cooldown (turns)", "Can\u2019t fire again for this many turns after.", numCtl("cooldown", 0, 1000, false)),
-        srow("Delay (turns)", "Waits this many turns into the chat before it can first fire.", numCtl("delay", 0, 1000, false)),
+        sec(
+          "Activation",
+          srow("Always active", "Sent every message, no keys needed. Costs tokens each time, so save it for short essentials.", cbCtl("constant")),
+          srow("Secondary keys", "The entry only fires if one of these also shows up.", secIn),
+          srow("Chance %", "How often it fires when its keys match. Default 100.", numCtl("probability", 0, 100, false)),
+          srow("Scan depth", "How many recent messages to check for keys. Empty uses the default.", numCtl("scanDepth", 0, 100, true)),
+        ),
+        sec(
+          "Placement",
+          srow("Position", "Where in the prompt it goes.", selCtl("position", [[0, "Before"], [1, "After"], [4, "At depth"]])),
+          ...depthRows,
+          srow("Order", "Lower goes earlier within its position. Default 100.", numCtl("order", 0, 10000, false)),
+          srow("Priority", "Higher wins when the lorebook budget runs out. Default 10.", numCtl("priority", 0, 1000, false)),
+        ),
+        sec(
+          "Recursion",
+          srow("Doesn\u2019t trigger others", "Its text can\u2019t set off other entries.", cbCtl("preventRecursion")),
+          srow("Can\u2019t be triggered by others", "Only the chat can set it off, not other entries\u2019 text.", cbCtl("excludeRecursion")),
+          srow("Only via other entries", "Waits until another entry\u2019s text triggers it. Good for deep lore.", cbCtl("delayUntilRecursion")),
+        ),
+        sec(
+          "Timing",
+          srow("Sticky (turns)", "Stays active this many turns after it fires.", numCtl("sticky", 0, 1000, false)),
+          srow("Cooldown (turns)", "Can\u2019t fire again for this many turns after.", numCtl("cooldown", 0, 1000, false)),
+          srow("Delay (turns)", "Waits this many turns into the chat before it can first fire.", numCtl("delay", 0, 1000, false)),
+        ),
       );
 
       body.append(ti, ki, ta, setBtn, panel);
@@ -2196,6 +2255,57 @@ export function setup(ctx) {
     root.classList.toggle("showr", showR);
     root.classList.toggle("showl", showL);
   }
+
+  function applyPanels() {
+    if (settings.panelL > 0) root.style.setProperty("--lwu", settings.panelL + "px");
+    else root.style.removeProperty("--lwu");
+    if (settings.panelR > 0) root.style.setProperty("--rwu", settings.panelR + "px");
+    else root.style.removeProperty("--rwu");
+  }
+
+  const rzL = el("div", "cp-rz cp-rzL");
+  const rzR = el("div", "cp-rz cp-rzR");
+  rzL.title = rzR.title = "Drag to resize (double-click to reset)";
+  root.append(rzL, rzR);
+  function bindResizer(h, left) {
+    h.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      const panel = left ? sideL : side;
+      const startX = ev.clientX;
+      const startW = panel.getBoundingClientRect().width;
+      let nw = 0;
+      h.setPointerCapture(ev.pointerId);
+      h.classList.add("drag");
+      document.body.style.userSelect = "none";
+      const move = (e2) => {
+        const dx = e2.clientX - startX;
+        const w = left ? startW + dx : startW - dx;
+        nw = Math.max(280, Math.min(Math.round(window.innerWidth * 0.42), Math.round(w)));
+        root.style.setProperty(left ? "--lwu" : "--rwu", nw + "px");
+      };
+      const up = () => {
+        h.removeEventListener("pointermove", move);
+        h.removeEventListener("pointerup", up);
+        h.removeEventListener("pointercancel", up);
+        h.classList.remove("drag");
+        document.body.style.userSelect = "";
+        if (nw) {
+          settings[left ? "panelL" : "panelR"] = nw;
+          saveSettings();
+        }
+      };
+      h.addEventListener("pointermove", move);
+      h.addEventListener("pointerup", up);
+      h.addEventListener("pointercancel", up);
+    });
+    h.addEventListener("dblclick", () => {
+      settings[left ? "panelL" : "panelR"] = 0;
+      applyPanels();
+      saveSettings();
+    });
+  }
+  bindResizer(rzL, true);
+  bindResizer(rzR, false);
 
   function layoutFull() {
     if (!full) return;
@@ -2875,6 +2985,7 @@ export function setup(ctx) {
     windowNum.value = settings.ctxWindow ? String(settings.ctxWindow) : "";
     fontSelect.value = settings.fontSize || "medium";
     root.dataset.fs = settings.fontSize || "medium";
+    applyPanels();
     lenSelect.value = settings.length || "auto";
     promptTa.value = settings.systemPrompt || defaultSystem;
     propCb.checked = settings.proposals !== false;

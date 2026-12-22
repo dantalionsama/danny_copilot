@@ -6,7 +6,7 @@ An out-of-character (OOC) assistant for [Lumiverse](https://docs.lumiverse.chat/
 
 **Chatting**
 - Sidebar tab (plus a fullscreen mode) that follows your theme: colors, fonts, light/dark
-- Fullscreen layout with the context panel on the left, chat in the middle and the card draft on the right
+- Fullscreen layout with the context panel on the left, chat in the middle and the drafts on the right. Drag the edges of the side panels to resize them (double-click to reset)
 - Streaming replies with markdown, plus copy, edit, delete, regenerate and continue on any message
 - **Voices:** Default, Danny, Blair and Woinker, each editable. A voice only changes how the assistant talks, never what it writes into your lorebooks or chat
 - **Sessions:** several saved conversations per chat, auto-named from your first message
@@ -27,14 +27,14 @@ The paperclip opens a menu:
 - **Character card:** pick from your library, sent to Danny as the card's JSON
 - **Persona:** pick a persona and choose which of its add-ons to send along with it
 - **Lorebook:** pick a lorebook, then choose which entries to send, or send them all
-- **Preset:** pick a preset (your current one is at the top), then choose which prompt blocks to send. Sampler parameters and the block order go along as text
+- **Preset:** pick a preset (your current one is at the top), then choose which prompt blocks to send. Sampler parameters, the block order, and your current Prompt Variable selections go along as text, and block on/off states match what your chat actually uses
 
 Pickers are searchable galleries with avatars. Attachments are kept per session, can be switched on or off without removing them, and show up in the context viewer under **Attached**. Attaching the same thing again replaces the old version.
 
 **Lorebook maker**
 - Ask Danny to create a new lorebook. The draft appears in the **Lorebook** tab of the **Drafts** panel, where you can edit the name, every entry's title, keys and text, add or remove entries, or ask Danny for any number of extra entries
 - Entries collapse to one line, with expand/collapse all and a filter for big books
-- Danny can also choose activation settings (always active, secondary keys, position and depth, order, priority, chance, recursion, sticky/cooldown/delay) and say why. They stay tucked in a collapsed **Activation settings** section per entry, with a short explanation for each control
+- Danny can also choose activation settings (always active, secondary keys, position and depth, order, priority, chance, recursion, sticky/cooldown/delay) and say why. They stay tucked in a collapsed **Activation settings** section per entry, grouped into Activation, Placement, Recursion and Timing, with optional hints and a reset button
 - **Create lorebook** makes a real lorebook with all the entries (you can switch it on globally at the same time) and can be undone
 - Attach the new lorebook to a character or chat from Lumiverse's World Book panel
 
