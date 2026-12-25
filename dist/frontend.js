@@ -1,7 +1,7 @@
 const svg = (inner, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 
-const VERSION = "1.6.0";
+const VERSION = "1.7.0";
 const ICONS = {
   tab: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sliders: '<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>',
@@ -143,6 +143,14 @@ const STYLES = `
     border-radius:8px; cursor:pointer; text-align:left; font-size:13px; }
   .cp-menuitem:hover { background:var(--cp-fill-hover); }
   .cp-pickcard { width:min(780px,100%); height:min(88vh,900px); }
+  .cp-exbox, .cp-cpbox { display:flex; flex-direction:column; gap:8px; }
+  .cp-exrow { display:flex; align-items:center; gap:8px; }
+  .cp-exlab { flex:none; width:110px; font-size:12px; }
+  .cp-exsum { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .cp-cpcard { display:flex; flex-direction:column; gap:6px; padding:8px; border:1px solid var(--cp-border); border-radius:var(--cp-radius); }
+  .cp-cpcard .cp-field { flex:1; min-width:0; }
+  .cp-cpcard select { width:130px; flex:none; }
+  .cp-tilesub { font-size:10px; line-height:1.25; color:var(--cp-muted); display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word; margin-top:-3px; }
   .cp-linkbar { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border:1px solid var(--cp-primary);
     border-radius:var(--cp-radius); background:var(--cp-tint); }
   .cp-linktop { display:flex; align-items:baseline; justify-content:space-between; gap:8px; flex-wrap:wrap; }
@@ -897,7 +905,8 @@ export function setup(ctx) {
     cardMaker: true,
     cardTemplate: "oc",
     cardNotes: "",
-    cardExamples: { oc: "", ip: "", rpg: "" },
+    cardExamples: { oc: [], ip: [], rpg: [] },
+    customPrompts: [],
     systemPrompt: "",
     fontSize: "medium",
     ctxWindow: 0,
@@ -1032,6 +1041,53 @@ export function setup(ctx) {
   autoCb.type = "checkbox";
   autoRow.title = "Changes you make to a linked card, lorebook or persona (or that Danny drafts) are saved straight away";
   autoRow.append(autoCb, el("span", "", "Auto-save changes to linked cards, lorebooks and personas"));
+  const cpBox = el("div", "cp-cpbox");
+  const cpAdd = textBtn("Add prompt", false, () => {
+    settings.customPrompts = [...(settings.customPrompts || []), { id: "p" + Date.now().toString(36), name: "", text: "", on: true, scope: "all" }];
+    saveSettings();
+    renderCustomPrompts();
+  });
+  cpAdd.style.alignSelf = "flex-start";
+  function renderCustomPrompts() {
+    cpBox.replaceChildren();
+    const list = settings.customPrompts || [];
+    if (!list.length) cpBox.appendChild(el("div", "cp-dim", "No custom prompts yet."));
+    list.forEach((c, i) => {
+      const card = el("div", "cp-cpcard");
+      const top = el("div", "cp-row");
+      const on = el("input");
+      on.type = "checkbox";
+      on.checked = c.on !== false;
+      on.title = "Switched on";
+      on.addEventListener("change", () => { c.on = on.checked; saveSettings(); });
+      const name = el("input", "cp-field");
+      name.placeholder = "Name, e.g. Better names";
+      name.value = c.name || "";
+      name.addEventListener("change", () => { c.name = name.value; saveSettings(); });
+      const scope = el("select", "cp-sel");
+      for (const [v, t] of [["all", "Every reply"], ["card", "Card drafts"], ["book", "Lorebook drafts"], ["persona", "Persona drafts"]]) {
+        const o = el("option", "", t);
+        o.value = v;
+        scope.appendChild(o);
+      }
+      scope.value = c.scope || "all";
+      scope.title = "When this prompt is sent";
+      scope.addEventListener("change", () => { c.scope = scope.value; saveSettings(); });
+      const rm = actBtn(ICONS.trash, "Delete prompt", () => {
+        settings.customPrompts.splice(i, 1);
+        saveSettings();
+        renderCustomPrompts();
+      });
+      top.append(on, name, scope, rm);
+      const ta = el("textarea", "cp-edit");
+      ta.placeholder = "e.g. Avoid generic fantasy names like Elara, Kael, Lyra or Aria. Pick names that fit the character's culture and setting.";
+      ta.style.minHeight = "70px";
+      ta.value = c.text || "";
+      ta.addEventListener("change", () => { c.text = ta.value; saveSettings(); });
+      card.append(top, ta);
+      cpBox.appendChild(card);
+    });
+  }
   const bookRow = el("label", "cp-check");
   const bookCb = el("input");
   bookCb.type = "checkbox";
@@ -1045,11 +1101,7 @@ export function setup(ctx) {
     tplSelect.appendChild(o);
   }
   tplRow.append(el("span", "", "Card template"), tplSelect);
-  const exRow = el("label", "cp-check");
-  const exSelect = el("select", "cp-sel");
-  exSelect.style.width = "170px";
-  exSelect.title = "A finished card Danny copies the style of (structure, detail level, tone), never its content";
-  exRow.append(el("span", "", "Example card"), exSelect);
+  const exBox = el("div", "cp-exbox");
   const notesLabel = el("span", "cp-dim", "Card style notes (optional)");
   const notesTa = el("textarea");
   notesTa.style.height = "80px";
@@ -1106,8 +1158,8 @@ export function setup(ctx) {
   fontRow.append(el("span", "", "Chat font size"), fontSelect);
   const resetAll = el("button", "cp-btn", "Reset all settings");
   resetAll.style.alignSelf = "flex-start";
-  resetAll.title = "Puts every setting back to its default. Your connection and mode stay as they are.";
-  for (const r of [budgetRow, windowRow, lenRow, tplRow, exRow, voiceRow, fontRow]) r.classList.add("cp-line");
+  resetAll.title = "Puts every setting back to its default. Your connection, mode and custom prompts stay as they are.";
+  for (const r of [budgetRow, windowRow, lenRow, tplRow, voiceRow, fontRow]) r.classList.add("cp-line");
   const group = (title, ...rows) => {
     const g = el("div", "cp-grp");
     g.appendChild(el("div", "cp-grp-title", title));
@@ -1120,7 +1172,13 @@ export function setup(ctx) {
     group("Context sent to Danny", cardRow, personaRow, loreRow, budgetRow, windowRow),
     group("Replies & voice", lenRow, voiceRow, voiceTa, voiceReset),
     group("Proposals", propRow, editRow),
-    group("Card maker", mkRow, bookRow, personaMakerRow, autoRow, tplRow, exRow, notesLabel, notesTa),
+    group("Card maker", mkRow, bookRow, personaMakerRow, autoRow, tplRow, exBox, notesLabel, notesTa),
+    group(
+      "Custom prompts",
+      el("div", "cp-dim", "Your own standing instructions. Choose whether each is sent with every reply or only while drafting cards, lorebooks or personas."),
+      cpBox,
+      cpAdd,
+    ),
     group("Appearance", fontRow),
     promptDet,
     group(
@@ -1372,8 +1430,8 @@ export function setup(ctx) {
     renderPicker();
   });
 
-  async function openPicker(what, mode) {
-    pick = { what, mode: mode || "", step: "list", items: [], loading: true, error: "", detail: null, sel: new Set(), q: "", id: "", activeId: "" };
+  async function openPicker(what, mode, tpl) {
+    pick = { what, mode: mode || "", tpl: tpl || "", step: "list", items: [], loading: true, error: "", detail: null, sel: new Set(mode === "examples" ? exampleIds(tpl) : []), q: "", id: "", activeId: "" };
     pickSearch.value = "";
     pickModal.classList.add("open");
     renderPicker();
@@ -1420,7 +1478,8 @@ export function setup(ctx) {
 
   function renderPicker() {
     const detail = pick.step === "detail";
-    pickTitle.textContent = detail && pick.detail ? pick.detail.name : pick.mode === "edit" ? (pick.what === "persona" ? "Open a persona to edit" : "Open a lorebook to edit") : PICK_TITLES[pick.what] || "";
+    const tplLabel = ([...tplSelect.options].find((o) => o.value === pick.tpl) || {}).textContent || "";
+    pickTitle.textContent = detail && pick.detail ? pick.detail.name : pick.mode === "examples" ? `Example cards for ${tplLabel}` : pick.mode === "edit" ? { card: "Open a card to edit", persona: "Open a persona to edit", lorebook: "Open a lorebook to edit" }[pick.what] || "" : PICK_TITLES[pick.what] || "";
     pickBack.style.display = detail ? "" : "none";
     pickSearch.style.display = !detail || pick.what !== "persona" ? "" : "none";
     pickSearch.placeholder = detail ? "Search entries\u2026" : "Search\u2026";
@@ -1441,13 +1500,13 @@ export function setup(ctx) {
     const q = pick.q.trim().toLowerCase();
 
     if (!detail) {
-      const rows = pick.items.filter((x) => !q || x.name.toLowerCase().includes(q));
+      const rows = pick.items.filter((x) => !q || x.name.toLowerCase().includes(q) || String(x.title || "").toLowerCase().includes(q));
       if (!rows.length) {
         pickBody.appendChild(el("div", "cp-dim cp-pickmsg", pick.items.length ? "No matches." : "Nothing here yet."));
       }
       const grid = el("div", "cp-grid" + (pick.what === "lorebook" || pick.what === "preset" ? " books" : ""));
       for (const it of rows) {
-        const on = pick.mode !== "edit" && files.some((f) => f.src === `${pick.what}:${it.id}`);
+        const on = pick.mode === "examples" ? pick.sel.has(it.id) : pick.mode !== "edit" && files.some((f) => f.src === `${pick.what}:${it.id}`);
         const tile = el("button", "cp-tile" + (on ? " on" : ""));
         tile.title = it.name;
         const pic = el("div", "cp-tilepic");
@@ -1462,15 +1521,27 @@ export function setup(ctx) {
           pic.appendChild(img);
         }
         let badge = null;
-        if (on) badge = el("span", "cp-tilebadge on", "Attached \u2713");
+        if (on) badge = el("span", "cp-tilebadge on", pick.mode === "examples" ? "Example \u2713" : "Attached \u2713");
         else if (pick.what === "persona" && it.addons) badge = el("span", "cp-tilebadge", `${it.addons} add-on${it.addons > 1 ? "s" : ""}`);
         if (!badge && pick.what === "preset" && pick.activeId === it.id) badge = el("span", "cp-tilebadge", "Current");
         if (badge) (pick.what === "card" || pick.what === "persona" ? pic : tile).appendChild(badge);
         tile.append(pic, el("span", "cp-tilename", it.name));
+        if (pick.what === "persona" && it.title) {
+          tile.append(el("span", "cp-tilesub", it.title));
+          tile.title = `${it.name} \u2014 ${it.title}`;
+        }
         tile.addEventListener("click", () => {
+          if (pick.mode === "examples") {
+            if (pick.sel.has(it.id)) pick.sel.delete(it.id);
+            else if (pick.sel.size < 3) pick.sel.add(it.id);
+            const st = pickBody.scrollTop;
+            renderPicker();
+            pickBody.scrollTop = st;
+            return;
+          }
           if (pick.mode === "edit") {
-            ctx.sendToBackend({ type: pick.what === "persona" ? "persona_open" : "book_open", id: it.id });
-            draftTab = pick.what === "persona" ? "persona" : "book";
+            ctx.sendToBackend({ type: { card: "card_open", persona: "persona_open", lorebook: "book_open" }[pick.what], id: it.id });
+            draftTab = { card: "card", persona: "persona", lorebook: "book" }[pick.what];
             closePicker();
             setDraftOpen(true);
             return;
@@ -1481,6 +1552,20 @@ export function setup(ctx) {
         grid.appendChild(tile);
       }
       pickBody.appendChild(grid);
+      if (pick.mode === "examples") {
+        pickFoot.style.display = "flex";
+        const right = el("div", "cp-card-actions");
+        right.append(
+          textBtn("Clear", false, () => { pick.sel.clear(); renderPicker(); }),
+          textBtn("Done", true, () => {
+            settings.cardExamples = { ...(settings.cardExamples || {}), [pick.tpl]: [...pick.sel] };
+            saveSettings();
+            renderExampleSelect();
+            closePicker();
+          }),
+        );
+        pickFoot.append(el("span", "cp-dim", `${pick.sel.size} of 3 selected`), right);
+      }
       return;
     }
 
@@ -1581,23 +1666,25 @@ export function setup(ctx) {
     }
   }
 
+  const exampleIds = (tpl) => {
+    const v = (settings.cardExamples || {})[tpl];
+    return Array.isArray(v) ? v : v ? [v] : [];
+  };
+
   function renderExampleSelect() {
-    exSelect.replaceChildren();
-    const none = el("option", "", "None");
-    none.value = "";
-    exSelect.appendChild(none);
-    for (const c of cardChoices) {
-      const o = el("option", "", c.name);
-      o.value = c.id;
-      exSelect.appendChild(o);
+    exBox.replaceChildren();
+    const head = el("div", "cp-slabel", "Example cards");
+    head.title = "Finished cards Danny copies the style of (structure, detail level, tone), never their content. Each style has its own, up to 3.";
+    exBox.appendChild(head);
+    for (const o of [...tplSelect.options]) {
+      const ids = exampleIds(o.value);
+      const names = ids.length ? ids.map((id) => (cardChoices.find((c) => c.id === id) || {}).name || "(saved card)").join(", ") : "None";
+      const sum = el("span", "cp-dim cp-exsum", names);
+      sum.title = names;
+      const row = el("div", "cp-exrow");
+      row.append(el("span", "cp-exlab", o.textContent), sum, textBtn("Choose\u2026", false, () => openPicker("card", "examples", o.value)));
+      exBox.appendChild(row);
     }
-    const cur = (settings.cardExamples || {})[settings.cardTemplate || "oc"] || "";
-    if (cur && !cardChoices.some((c) => c.id === cur)) {
-      const o = el("option", "", "(saved card)");
-      o.value = cur;
-      exSelect.appendChild(o);
-    }
-    exSelect.value = cur;
   }
 
   // Button path: always switches Danny into card mode, even when the message wouldn't have triggered it
@@ -1738,14 +1825,15 @@ export function setup(ctx) {
     revert.title = "Reload it from Lumiverse and drop your unsaved changes";
     const detach = textBtn("Detach", false, () => ctx.sendToBackend({ type: cfg.detach }));
     detach.title = `Unlink this draft from the ${cfg.noun}, so Create makes a new one`;
-    const del = armedBtn(`Delete ${cfg.noun}\u2026`, "Click again to delete", async () => {
+    const del = cfg.canDelete === false ? null : armedBtn(`Delete ${cfg.noun}\u2026`, "Click again to delete", async () => {
       const r = await rpc(cfg.del);
       if (!r || !r.ok) {
         msg.textContent = "Couldn't delete: " + ((r && r.error) || "unknown error");
         msg.style.display = "";
       }
     });
-    row.append(save, revert, detach, del);
+    row.append(save, revert, detach);
+    if (del) row.appendChild(del);
     bar.append(top, row, msg, fix);
     linkRefs[kind] = { el: bar, status, save };
     refreshLinkStatus();
@@ -1816,7 +1904,7 @@ export function setup(ctx) {
     if (pr.created) {
       draftView.appendChild(
         linkBar("persona", pr.created.name, {
-          noun: "persona", save: "persona_save", detach: "persona_unlink",
+          noun: "persona", save: "persona_save", detach: "persona_unlink", canDelete: pr.created.owned !== false,
           reload: () => rpc({ type: "persona_open", id: pr.created.id }),
           del: { type: "persona_delete", id: pr.created.id },
         }),
@@ -1966,7 +2054,7 @@ export function setup(ctx) {
     if (bk.created) {
       draftView.appendChild(
         linkBar("book", bk.created.name, {
-          noun: "lorebook", save: "book_save", detach: "book_unlink",
+          noun: "lorebook", save: "book_save", detach: "book_unlink", canDelete: bk.created.owned !== false,
           reload: () => rpc({ type: "book_open", id: bk.created.id }),
           del: { type: "book_undo", id: bk.created.id },
         }),
@@ -2352,7 +2440,7 @@ export function setup(ctx) {
     if (created) {
       draftView.appendChild(
         linkBar("card", created.name, {
-          noun: "card", save: "card_save", detach: "card_detach",
+          noun: "card", save: "card_save", detach: "card_detach", canDelete: created.owned !== false,
           reload: () => rpc({ type: "card_reload" }),
           del: { type: "card_undo" },
         }),
@@ -2388,6 +2476,9 @@ export function setup(ctx) {
         make,
       );
       if (!isVar) {
+        empty.appendChild(
+          textBtn("Open an existing card\u2026", false, () => openPicker("card", "edit")),
+        );
         empty.appendChild(
           textBtn(variantOpen ? "Cancel" : "Make a variant of a card\u2026", false, () => {
             variantOpen = !variantOpen;
@@ -2524,10 +2615,11 @@ export function setup(ctx) {
         area.appendChild(
           textBtn("Use as example", false, () => {
             const tplId = settings.cardTemplate || "oc";
-            settings.cardExamples = { ...(settings.cardExamples || {}), [tplId]: created.id };
+            const keep = exampleIds(tplId).filter((x) => x !== created.id);
+            settings.cardExamples = { ...(settings.cardExamples || {}), [tplId]: [...keep, created.id].slice(-3) };
             saveSettings();
             renderExampleSelect();
-            draftMsg = `“${created.name}” is now Danny's style example for this template.`;
+            draftMsg = `“${created.name}” is now one of Danny's style examples for this template.`;
             renderDraftView();
             loadCardChoices(true);
           }),
@@ -3298,6 +3390,8 @@ export function setup(ctx) {
 
   function syncSettingsUI() {
     modeSelect.value = settings.mode;
+    renderExampleSelect();
+    renderCustomPrompts();
     ctxNum.value = String(settings.ctxCount);
     ctxRange.value = String(Math.min(50, settings.ctxCount));
     cardCb.checked = !!settings.includeCard;
@@ -3373,7 +3467,7 @@ export function setup(ctx) {
     clearTimeout(resetTimer);
     resetTimer = null;
     resetAll.textContent = "Reset all settings";
-    settings = { ...JSON.parse(JSON.stringify(BASE_SETTINGS)), connectionId: settings.connectionId, mode: settings.mode };
+    settings = { ...JSON.parse(JSON.stringify(BASE_SETTINGS)), connectionId: settings.connectionId, mode: settings.mode, customPrompts: settings.customPrompts || [] };
     saveSettings();
     syncSettingsUI();
     syncVoiceUI();
@@ -3395,10 +3489,6 @@ export function setup(ctx) {
   personaMakerCb.addEventListener("change", () => { settings.personaMaker = personaMakerCb.checked; saveSettings(); updateCardBtn(); renderDraftView(); });
   autoCb.addEventListener("change", () => { settings.autoSave = autoCb.checked; saveSettings(); refreshLinkStatus(); });
   tplSelect.addEventListener("change", () => { settings.cardTemplate = tplSelect.value; saveSettings(); renderExampleSelect(); });
-  exSelect.addEventListener("change", () => {
-    settings.cardExamples = { ...(settings.cardExamples || {}), [settings.cardTemplate || "oc"]: exSelect.value };
-    saveSettings();
-  });
   notesTa.addEventListener("change", () => { settings.cardNotes = notesTa.value.trim(); saveSettings(); });
   loreCb.addEventListener("change", () => { settings.includeLore = loreCb.checked; saveSettings(); });
   budgetNum.addEventListener("change", () => {

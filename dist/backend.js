@@ -229,7 +229,8 @@ const DEFAULTS = {
   cardMaker: true,
   cardTemplate: "oc",
   cardNotes: "",
-  cardExamples: { oc: "", ip: "", rpg: "" },
+  cardExamples: { oc: [], ip: [], rpg: [] },
+  customPrompts: [],
   systemPrompt: "",
   fontSize: "medium",
   ctxWindow: 0,
@@ -346,13 +347,26 @@ function cleanSettings(s) {
     o.cardMaker = s.cardMaker !== false;
     if (["oc", "ip", "rpg"].includes(s.cardTemplate)) o.cardTemplate = s.cardTemplate;
     if (typeof s.cardNotes === "string") o.cardNotes = s.cardNotes.slice(0, 3000);
-    const exs = { oc: "", ip: "", rpg: "" };
+    const exs = { oc: [], ip: [], rpg: [] };
     if (s.cardExamples && typeof s.cardExamples === "object") {
       for (const k of Object.keys(exs)) {
-        if (typeof s.cardExamples[k] === "string") exs[k] = s.cardExamples[k].slice(0, 100);
+        const v = s.cardExamples[k];
+        const arr = Array.isArray(v) ? v : typeof v === "string" && v ? [v] : [];
+        exs[k] = [...new Set(arr.filter((x) => typeof x === "string" && x).map((x) => x.slice(0, 100)))].slice(0, 3);
       }
     }
     o.cardExamples = exs;
+    const cps = [];
+    if (Array.isArray(s.customPrompts)) {
+      for (const c of s.customPrompts.slice(0, 20)) {
+        if (!c || typeof c !== "object") continue;
+        cps.push({
+          id: san(c.id || "").slice(0, 40) || newId(), name: clip(c.name, 80), text: clip(c.text, 4000), on: c.on !== false,
+          scope: ["all", "card", "book", "persona"].includes(c.scope) ? c.scope : "all",
+        });
+      }
+    }
+    o.customPrompts = cps;
     // one-time move: an old custom "AO3 Danny" system prompt becomes the Danny voice
     if (typeof s.voice !== "string" && /\bAO3\b/i.test(o.systemPrompt)) {
       o.systemPrompt = "";
@@ -848,7 +862,7 @@ function cleanBook(raw) {
     });
   }
   const c = raw.created;
-  if (c && typeof c.id === "string") out.created = { id: c.id.slice(0, 100), name: clip(c.name, 200), count: Number(c.count) || 0 };
+  if (c && typeof c.id === "string") out.created = { id: c.id.slice(0, 100), name: clip(c.name, 200), count: Number(c.count) || 0, owned: c.owned !== false };
   const sn = raw.snap;
   if (sn && Array.isArray(sn.entries)) {
     out.snap = {
@@ -945,7 +959,7 @@ function cleanPersona(raw) {
     });
   }
   const c = raw.created;
-  if (c && typeof c.id === "string") out.created = { id: c.id.slice(0, 100), name: clip(c.name, 200) };
+  if (c && typeof c.id === "string") out.created = { id: c.id.slice(0, 100), name: clip(c.name, 200), owned: c.owned !== false };
   if (raw.snap && typeof raw.snap.sig === "string") out.snap = { sig: raw.snap.sig.slice(0, 80) };
   return out;
 }
@@ -981,7 +995,7 @@ function cleanDraft(raw) {
     if (typeof f[k] === "string") d.fields[k] = f[k].slice(0, k === "name" ? 200 : 40000);
   }
   const c = raw && raw.created;
-  if (c && typeof c.id === "string") d.created = { id: c.id.slice(0, 100), name: clip(c.name, 200) };
+  if (c && typeof c.id === "string") d.created = { id: c.id.slice(0, 100), name: clip(c.name, 200), owned: c.owned !== false };
   const b = raw && raw.base;
   if (b && typeof b.id === "string") d.base = { id: b.id.slice(0, 100), name: clip(b.name, 200) };
   d.book = cleanBook(raw && raw.book);
@@ -1025,11 +1039,11 @@ const lightDraft = (d) => ({
 const draftText = (d) =>
   CARD_FIELDS.filter((k) => d.fields[k].trim()).map((k) => `@@${k}\n${d.fields[k].trim()}`).join("\n");
 
-const cardTags = (f) => [...new Set([...f.tags.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 30), "danny-copilot"])];
+const cardTags = (f, tagIt) => [...new Set([...f.tags.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 30), ...(tagIt ? ["danny-copilot"] : [])])];
 const cardAlts = (f) => f.alternate_greetings.split(/\n\s*-{3,}\s*\n/).map((x) => x.trim()).filter(Boolean).slice(0, 10);
-const cardInput = (f) => ({
+const cardInput = (f, tagIt) => ({
   name: f.name.trim(), description: f.description, scenario: f.scenario, first_mes: f.first_message,
-  creator_notes: f.creator_notes, tags: cardTags(f), alternate_greetings: cardAlts(f),
+  creator_notes: f.creator_notes, tags: cardTags(f, tagIt !== false), alternate_greetings: cardAlts(f),
 });
 const cardLiveFields = (c) => ({
   name: String(c.name || ""), description: String(c.description || ""), scenario: String(c.scenario || ""),
@@ -1050,7 +1064,14 @@ async function saveCard(userId, d, opts) {
     if (diffs.length) return { ok: false, conflict: true, items: diffs.map((k) => k.replace("_", " ")) };
   }
   if (typeof spindle.characters.update !== "function") throw new Error("This version of Lumiverse can't update cards from extensions.");
-  await spindle.characters.update(d.created.id, cardInput(f), userId);
+  const input = cardInput(f, d.created.owned !== false || (Array.isArray(live.tags) && live.tags.includes("danny-copilot")));
+  if (d.created.owned === false) {
+    // opened from the library: send the fields this editor doesn't show unchanged, so nothing is lost
+    for (const k of ["personality", "mes_example", "system_prompt", "post_history_instructions"]) {
+      if (live[k] !== undefined && live[k] !== null) input[k] = live[k];
+    }
+  }
+  await spindle.characters.update(d.created.id, input, userId);
   d.created.name = f.name.trim();
   d.snap = { fields: { ...f } };
   await saveDraft(userId, d);
@@ -1600,13 +1621,13 @@ async function buildContext(userId, settings, opts = {}) {
             spindle.log.warn("[Copilot] variant base failed: " + e.message);
           }
         }
-        const exId = dr.base ? "" : (settings.cardExamples || {})[settings.cardTemplate] || "";
-        if (exId) {
+        const exIds = dr.base ? [] : [].concat((settings.cardExamples || {})[settings.cardTemplate] || []).filter(Boolean).slice(0, 3);
+        for (const [exIdx, exId] of exIds.entries()) {
           try {
             const ex = await getExampleCard(exId, userId);
             if (ex && ex.description.trim()) {
               sections.push({
-                id: "cardexample",
+                id: `cardexample${exIdx}`,
                 label: `Card example: ${ex.name}`,
                 text: `STYLE REFERENCE: "${ex.name}" is a finished card for this template. Match its structure, level of detail, tone and formatting exactly. Never copy its content.\n${ex.description}`,
               });
@@ -1628,6 +1649,8 @@ async function buildContext(userId, settings, opts = {}) {
     }
   }
 
+  let bookActive = false;
+  let personaActive = false;
   // lorebook maker: instructions when the writer asks for a new lorebook or a book draft exists
   if (settings.bookMaker) {
     try {
@@ -1636,6 +1659,7 @@ async function buildContext(userId, settings, opts = {}) {
       const bd = await getDraft(userId, bkey, bsx.active);
       const hasBook = bd.book && bd.book.entries.length > 0;
       if (hasBook || opts.bookIntent) {
+        bookActive = true;
         sections.push({ id: "bookmaker", label: "Lorebook maker (instructions)", text: BOOK_RULES });
         if (hasBook) {
           sections.push({
@@ -1658,6 +1682,7 @@ async function buildContext(userId, settings, opts = {}) {
       const pd = await getDraft(userId, pkey, psx.active);
       const hasPersona = !!(pd.persona.name || pd.persona.description || pd.persona.addons.length);
       if (hasPersona || opts.personaIntent) {
+        personaActive = true;
         sections.push({ id: "personamaker", label: "Persona maker (instructions)", text: PERSONA_RULES });
         if (hasPersona) {
           sections.push({ id: "personadraft", label: "Persona draft (current)", text: `CURRENT PERSONA DRAFT. To change it, write the full persona_draft block again.\n${personaDraftText(pd.persona)}` });
@@ -1665,6 +1690,19 @@ async function buildContext(userId, settings, opts = {}) {
       }
     } catch (e) {
       spindle.log.warn("[Copilot] persona maker failed: " + e.message);
+    }
+  }
+
+  // custom prompts: the writer's own standing instructions
+  {
+    const scopes = new Set(["all"]);
+    if (cardActive) scopes.add("card");
+    if (bookActive) scopes.add("book");
+    if (personaActive) scopes.add("persona");
+    for (const [i, cp] of (settings.customPrompts || []).entries()) {
+      if (cp.on && cp.text.trim() && scopes.has(cp.scope)) {
+        sections.push({ id: `custom${i}`, label: `Custom prompt: ${cp.name || "Untitled"}`, text: cp.text.trim() });
+      }
     }
   }
 
@@ -2424,7 +2462,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
           tags,
           alternate_greetings: alts,
         }, userId);
-        d.created = { id: String(c.id), name };
+        d.created = { id: String(c.id), name, owned: true };
         d.snap = { fields: { ...f } };
         await saveDraft(userId, d);
         spindle.sendToFrontend({ type: "card_created", rid, ok: true, id: String(c.id), name }, userId);
@@ -2467,6 +2505,26 @@ spindle.onFrontendMessage(async (payload, userId) => {
       break;
     }
 
+    case "card_open": {
+      try {
+        const id = String(payload.id || "");
+        const live = await spindle.characters.get(id, userId);
+        if (!live) throw new Error("That card no longer exists.");
+        const d = await activeDraft(userId);
+        d.fields = cardLiveFields(live);
+        d.base = null;
+        d.created = { id, name: String(live.name || "Card"), owned: false };
+        d.snap = { fields: { ...d.fields } };
+        await saveDraft(userId, d);
+        spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
+        await sendPreview(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] card_open failed: " + e.message);
+        spindle.sendToFrontend({ type: "notice", text: "Couldn't open that card: " + e.message }, userId);
+      }
+      break;
+    }
+
     case "card_detach": {
       try {
         const d = await activeDraft(userId);
@@ -2485,6 +2543,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
       try {
         const d = await activeDraft(userId);
         if (!d.created) throw new Error("There's no created card to undo.");
+        if (d.created.owned === false) throw new Error("This card wasn't created by Marginalia, so it can't be deleted from here.");
         const c = await spindle.characters.get(d.created.id, userId);
         if (c) {
           if (!(Array.isArray(c.tags) && c.tags.includes("danny-copilot"))) {
@@ -2571,7 +2630,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const live = await listEntries(id, userId);
         if (live.length > 300) throw new Error("This lorebook has more than 300 entries, which is more than the editor can hold.");
         const d = await activeDraft(userId);
-        d.book = cleanBook({ name: bk.name, description: bk.description || "", entries: live.map(entryFromLive), created: { id, name: bk.name, count: live.length } });
+        d.book = cleanBook({ name: bk.name, description: bk.description || "", entries: live.map(entryFromLive), created: { id, name: bk.name, count: live.length, owned: false } });
         d.book.snap = bookSnapFrom(d.book);
         await saveDraft(userId, d);
         spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
@@ -2668,7 +2727,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
           },
           userId,
         );
-        p.created = { id: String(made.id), name: p.name.trim() };
+        p.created = { id: String(made.id), name: p.name.trim(), owned: true };
         p.snap = { sig: personaSig(p) };
         await saveDraft(userId, d);
         spindle.sendToFrontend({ type: "draft", draft: lightDraft(d) }, userId);
@@ -2701,7 +2760,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         if (!live) throw new Error("That persona no longer exists.");
         const d = await activeDraft(userId);
         const p = personaFromLive(live);
-        p.created = { id, name: live.name };
+        p.created = { id, name: live.name, owned: false };
         p.snap = { sig: personaSig(p) };
         d.persona = p;
         await saveDraft(userId, d);
@@ -2733,6 +2792,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const d = await activeDraft(userId);
         const p = d.persona;
         if (!p.created || p.created.id !== String(payload.id || "")) throw new Error("That isn't the persona linked to this draft.");
+        if (p.created.owned === false) throw new Error("This persona wasn't created by Marginalia, so it can't be deleted from here.");
         await spindle.personas.delete(p.created.id, userId);
         p.created = null;
         p.snap = null;
@@ -2784,7 +2844,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
             spindle.log.warn("[Copilot] activateGlobal failed: " + err.message);
           }
         }
-        b.created = { id: book.id, name, count: entries.length };
+        b.created = { id: book.id, name, count: entries.length, owned: true };
         syncBookFromLive(b, await listEntries(book.id, userId));
         await saveDraft(userId, d);
         loreCache.clear();
@@ -2812,6 +2872,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const d = await activeDraft(userId);
         const id = String(payload.id || "");
         if (!d.book.created || d.book.created.id !== id) throw new Error("That isn't the lorebook created from this draft.");
+        if (d.book.created.owned === false) throw new Error("This lorebook wasn't created by Marginalia, so it can't be deleted from here.");
         await spindle.world_books.delete(id, userId);
         d.book.created = null;
         d.book.snap = null;

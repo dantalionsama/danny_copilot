@@ -20,6 +20,7 @@ An out-of-character (OOC) assistant for [Lumiverse](https://docs.lumiverse.chat/
 - Triggered lorebook entries with a token budget, plus per-entry exclude and pin
 - **Context viewer:** see exactly what gets sent, with rough token counts. Defaults, attachments, lorebook and messages sit in collapsible groups, with a bar showing where your tokens go. Add your model's context window in the settings to see how full it is
 - Editable system prompt and reply length (Auto / Short / Medium / Long)
+- **Custom prompts:** your own standing instructions (for example "avoid generic fantasy names"). Each one can be switched on or off and sent with every reply, or only while drafting cards, lorebooks or personas
 
 **Attachments**
 The paperclip opens a menu:
@@ -29,7 +30,7 @@ The paperclip opens a menu:
 - **Lorebook:** pick a lorebook, then choose which entries to send, or send them all
 - **Preset:** pick a preset (your current one is at the top), then choose which prompt blocks to send. Sampler parameters, the block order, and your current Prompt Variable selections go along as text, and block on/off states match what your chat actually uses
 
-Pickers are searchable galleries with avatars. Attachments are kept per session, can be switched on or off without removing them, and show up in the context viewer under **Attached**. Attaching the same thing again replaces the old version.
+Pickers are searchable galleries with avatars (personas also show their title). Attachments are kept per session, can be switched on or off without removing them, and show up in the context viewer under **Attached**. Attaching the same thing again replaces the old version.
 
 **Lorebook maker**
 - Ask Danny to create a new lorebook. The draft appears in the **Lorebook** tab of the **Drafts** panel, where you can edit the name, every entry's title, keys and text, add or remove entries, or ask Danny for any number of extra entries
@@ -46,8 +47,9 @@ Pickers are searchable galleries with avatars. Attachments are kept per session,
 
 **Character card maker**
 - Ask Danny to draft a card from your chat. The draft appears in the Card panel, where you can edit it before creating the card
-- Cards made with Marginalia stay linked: keep editing and **Save changes** (or auto-save) to update the real card. Opening arbitrary cards isn't supported yet
-- Pick a card template, an optional example card, and your own style notes
+- Cards made with Marginalia stay linked: keep editing and **Save changes** (or auto-save) to update the real card
+- **Open an existing card** from the Card tab to edit any card in your library. You can edit the fields Marginalia manages (name, description, scenario, first message, alternate greetings, creator notes, tags); everything else on the card is left alone
+- Pick a card template, up to **3 example cards per template** (each style keeps its own examples, chosen in a gallery), and your own style notes
 - **Variants:** start from any card in your library, or one you just made, and tell Danny what to change. The base card is the only reference, so the rest of the card stays as it was
 
 **Changes you approve**
