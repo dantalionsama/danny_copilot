@@ -1,7 +1,7 @@
 const svg = (inner, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const ICONS = {
   tab: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sliders: '<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>',
@@ -297,6 +297,13 @@ const STYLES = `
   .cp-lrow { display:flex; gap:6px; align-items:center; cursor:pointer; padding:1px 0; }
   .cp-lrow input { accent-color:var(--cp-primary); flex:none; margin:0; }
   .cp-lrow.dim .cp-sec-name { opacity:0.5; }
+  .cp-loretools { display:flex; gap:6px; margin-bottom:4px; }
+  .cp-loretools input { flex:1; min-width:0; }
+  .cp-loretools select { flex:none; max-width:45%; }
+  .cp-ownctx { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .cp-ownctx .cp-dim { flex:1; min-width:150px; white-space:normal; }
+  .cp-ownctx .cp-btn { height:24px; padding:0 8px; font-size:11px; }
+  .cp-prow.locked { cursor:default; }
   .cp-act.pinned { color:var(--cp-primary); }
   .cp-act.pinned svg { fill:currentColor; }
 
@@ -916,7 +923,12 @@ export function setup(ctx) {
     panelR: 0,
     autoSave: false,
     personaMaker: true,
+    readHidden: false,
+    loreSort: "original",
   };
+  let ctxChat = null;
+  let ctxOwn = false;
+  let loreQuery = "";
   const BASE_SETTINGS = JSON.parse(JSON.stringify(settings));
 
   const removeStyle = ctx.dom.addStyle(STYLES);
@@ -1028,6 +1040,10 @@ export function setup(ctx) {
   const editCb = el("input");
   editCb.type = "checkbox";
   editRow.append(editCb, el("span", "", "Allow chat edit proposals"));
+  const hiddenRow = el("label", "cp-check");
+  const hiddenCb = el("input");
+  hiddenCb.type = "checkbox";
+  hiddenRow.append(hiddenCb, el("span", "", "Read hidden chat messages"));
   const mkRow = el("label", "cp-check");
   const mkCb = el("input");
   mkCb.type = "checkbox";
@@ -1169,7 +1185,7 @@ export function setup(ctx) {
   const promptDet = el("details", "cp-adv");
   promptDet.append(el("summary", "", "System prompt (advanced)"), promptTa, resetBtn);
   setPanel.append(
-    group("Context sent to Danny", cardRow, personaRow, loreRow, budgetRow, windowRow),
+    group("Context sent to Danny", cardRow, personaRow, loreRow, budgetRow, windowRow, hiddenRow),
     group("Replies & voice", lenRow, voiceRow, voiceTa, voiceReset),
     group("Proposals", propRow, editRow),
     group("Card maker", mkRow, bookRow, personaMakerRow, autoRow, tplRow, exBox, notesLabel, notesTa),
@@ -3109,9 +3125,41 @@ export function setup(ctx) {
       head.appendChild(b);
     }
     box.appendChild(head);
+    const tools = el("div", "cp-loretools");
+    const search = el("input", "cp-field");
+    search.placeholder = "Search entries\u2026";
+    search.value = loreQuery;
+    const sort = el("select", "cp-sel");
+    sort.title = "How entries are listed here. It doesn't change which ones fit the budget.";
+    for (const [value, label] of [["original", "Original order"], ["az", "A\u2013Z"], ["size", "Biggest first"]]) {
+      const o = el("option", "", label);
+      o.value = value;
+      sort.appendChild(o);
+    }
+    sort.value = settings.loreSort || "original";
+    sort.addEventListener("change", () => {
+      settings.loreSort = sort.value;
+      loreScrollTop = 0;
+      saveSettings();
+      renderContextView();
+    });
+    tools.append(search, sort);
+    box.appendChild(tools);
     const list = el("div", "cp-plist");
+    const filterRows = () => {
+      const q = loreQuery.trim().toLowerCase();
+      for (const row of list.children) row.style.display = !q || row.dataset.name.includes(q) ? "" : "none";
+    };
+    search.addEventListener("input", () => {
+      loreQuery = search.value;
+      filterRows();
+    });
 
-    for (const x of ctxLore) {
+    const shown = ctxLore.slice();
+    if (settings.loreSort === "az") shown.sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: "base" }));
+    if (settings.loreSort === "size") shown.sort((a, b) => (b.tokens || 0) - (a.tokens || 0));
+
+    for (const x of shown) {
       const id = "lk:" + x.key;
       const item = el("div");
       const row = el("div", "cp-lrow" + (x.state === "over" || x.state === "off" || x.state === "idle" ? " dim" : ""));
@@ -3150,8 +3198,10 @@ export function setup(ctx) {
         pre.textContent = x.text;
         item.appendChild(pre);
       }
+      item.dataset.name = x.key.toLowerCase();
       list.appendChild(item);
     }
+    filterRows();
     list.addEventListener("scroll", () => { loreScrollTop = list.scrollTop; });
     box.appendChild(list);
     requestAnimationFrame(() => { list.scrollTop = loreScrollTop; });
@@ -3206,14 +3256,16 @@ export function setup(ctx) {
     }
 
     for (const x of m.items) {
-      const row = el("div", "cp-prow" + (x.sel ? "" : " off") + (rangeStart === x.id ? " start" : ""));
+      const row = el("div", "cp-prow" + (x.sel ? "" : " off") + (x.locked ? " locked" : "") + (rangeStart === x.id ? " start" : ""));
       const cb = el("input");
       cb.type = "checkbox";
       cb.checked = x.sel;
+      cb.disabled = !!x.locked;
+      if (x.locked) row.title = "Hidden in chat. Turn on \u201cRead hidden chat messages\u201d in settings to include it.";
       const tag = x.role === "user" ? "you" : x.role === "assistant" ? "ai" : "sys";
       row.append(
         cb,
-        el("span", "cp-ptag", `${tag} #${x.i}`),
+        el("span", "cp-ptag", `${tag} #${x.i}${x.hidden ? " hidden" : ""}`),
         el("span", "cp-ptext", x.preview || "(empty)"),
         el("span", "cp-dim", "~" + fmt(x.tokens)),
       );
@@ -3229,7 +3281,7 @@ export function setup(ctx) {
           }
           return;
         }
-        ctx.sendToBackend({ type: "pick_toggle", id: x.id, on: !x.sel });
+        if (!x.locked) ctx.sendToBackend({ type: "pick_toggle", id: x.id, on: !x.sel });
       });
       list.appendChild(row);
     }
@@ -3350,6 +3402,20 @@ export function setup(ctx) {
       ctxView.appendChild(finishGroup("g:attached", abox, ahead));
     }
     if (ctxGeneral) ctxView.appendChild(generalLoreEl());
+    if (ctxOwn && ctxChat) {
+      const bar = el("div", "cp-ownctx");
+      bar.appendChild(el("span", "cp-dim", "This chat has its own context settings"));
+      for (const [label, type, title] of [
+        ["Make default", "ctx_default", "Use these for new chats and any chat without its own"],
+        ["Reset", "ctx_reset", "Go back to the default context settings"],
+      ]) {
+        const b = el("button", "cp-btn", label);
+        b.title = title;
+        b.addEventListener("click", () => ctx.sendToBackend({ type, ctxChat }));
+        bar.appendChild(b);
+      }
+      ctxView.appendChild(bar);
+    }
     if (ctxLore.length) ctxView.appendChild(loreGroupEl());
     if (ctxMsgs) ctxView.appendChild(pickGroupEl());
     if (convo.length) {
@@ -3383,8 +3449,8 @@ export function setup(ctx) {
   ctxBtn.addEventListener("click", () => setCtxOpen(!ctxOpen));
 
   // ---------- settings ----------
-  function saveSettings() {
-    ctx.sendToBackend({ type: "save_settings", settings });
+  function saveSettings(all) {
+    ctx.sendToBackend({ type: "save_settings", settings, ctxChat, all: all === true });
     requestPreview();
   }
 
@@ -3406,6 +3472,7 @@ export function setup(ctx) {
     promptTa.value = settings.systemPrompt || defaultSystem;
     propCb.checked = settings.proposals !== false;
     editCb.checked = settings.chatEdits !== false;
+    hiddenCb.checked = settings.readHidden === true;
     mkCb.checked = settings.cardMaker !== false;
     bookCb.checked = settings.bookMaker !== false;
     personaMakerCb.checked = settings.personaMaker !== false;
@@ -3468,7 +3535,7 @@ export function setup(ctx) {
     resetTimer = null;
     resetAll.textContent = "Reset all settings";
     settings = { ...JSON.parse(JSON.stringify(BASE_SETTINGS)), connectionId: settings.connectionId, mode: settings.mode, customPrompts: settings.customPrompts || [] };
-    saveSettings();
+    saveSettings(true);
     syncSettingsUI();
     syncVoiceUI();
     renderDraftView();
@@ -3483,6 +3550,7 @@ export function setup(ctx) {
   cardCb.addEventListener("change", () => { settings.includeCard = cardCb.checked; saveSettings(); });
   personaCb.addEventListener("change", () => { settings.includePersona = personaCb.checked; saveSettings(); });
   propCb.addEventListener("change", () => { settings.proposals = propCb.checked; saveSettings(); });
+  hiddenCb.addEventListener("change", () => { settings.readHidden = hiddenCb.checked; saveSettings(); });
   editCb.addEventListener("change", () => { settings.chatEdits = editCb.checked; saveSettings(); });
   mkCb.addEventListener("change", () => { settings.cardMaker = mkCb.checked; saveSettings(); updateCardBtn(); });
   bookCb.addEventListener("change", () => { settings.bookMaker = bookCb.checked; saveSettings(); renderDraftView(); });
@@ -4388,6 +4456,8 @@ export function setup(ctx) {
     switch (p && p.type) {
       case "init": {
         if (p.settings) settings = p.settings;
+        if ((p.ctxChat || null) !== ctxChat) loreQuery = "";
+        ctxChat = p.ctxChat || null;
         if (typeof p.defaultSystem === "string") defaultSystem = p.defaultSystem;
 
         connSelect.replaceChildren();
@@ -4456,6 +4526,7 @@ export function setup(ctx) {
       case "context_preview":
         ctxSections = Array.isArray(p.sections) ? p.sections : [];
         ctxUseChat = !!p.useChat;
+        ctxOwn = !!p.ctxOwn;
         ctxNotes = Array.isArray(p.notes) ? p.notes : [];
         ctxLore = Array.isArray(p.lore) ? p.lore : [];
         ctxGeneral = p.general || null;

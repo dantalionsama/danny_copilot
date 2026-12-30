@@ -240,13 +240,19 @@ const DEFAULTS = {
   panelR: 0,
   autoSave: false,
   personaMaker: true,
+  readHidden: false,
+  loreSort: "original",
 };
+
+// These are remembered per chat. Chats without their own copy follow the defaults.
+const CTX_KEYS = ["ctxCount", "includeCard", "includePersona", "includeLore", "loreBudget"];
 
 let controller = null;
 const cache = {};
 const loreCache = new Map();
 const lorePrefsCache = new Map();
 const pickCache = new Map();
+const ctxCache = new Map();
 const sessCache = new Map();
 const activeGens = new Map(); // replies being written right now, per user
 const lastGens = new Map(); // the last finished reply, per user
@@ -324,6 +330,8 @@ function cleanSettings(s) {
     if (["small", "medium", "large"].includes(s.fontSize)) o.fontSize = s.fontSize;
     o.bookMaker = s.bookMaker !== false;
     o.personaMaker = s.personaMaker !== false;
+    o.readHidden = s.readHidden === true;
+    if (["original", "az", "size"].includes(s.loreSort)) o.loreSort = s.loreSort;
     o.autoSave = s.autoSave === true;
     for (const k of ["panelL", "panelR"]) {
       const pw = Number(s[k]);
@@ -500,6 +508,7 @@ async function sendInit(userId) {
       spindle.log.warn("[Copilot] character name failed: " + e.message);
     }
   }
+  const shown = await withChatCtx(settings, active, userId);
   const connections = await spindle.connections.list(userId);
   const sessions = await getSessions(key, userId);
   let history = await loadHistory(sessPath(key, sessions.active), userId);
@@ -537,11 +546,49 @@ async function sendInit(userId) {
     gen: genState,
     files: lightFiles(shelf.items),
     draft: lightDraft(dr),
-    settings,
+    settings: shown,
+    ctxChat: active && settings.mode !== "general" ? active.id : null,
     defaultSystem: DEFAULT_SYSTEM,
     defaultVoices: DEFAULT_VOICES,
   }, userId);
 }
+
+// ---------- per-chat context settings ----------
+const ctxPath = (chatId) => `copilot_ctx_${san(chatId)}.json`;
+const onlyCtx = (s) => Object.fromEntries(CTX_KEYS.map((k) => [k, s[k]]));
+
+async function getChatCtx(chatId, userId) {
+  const k = `${uk(userId)}|${chatId}`;
+  if (ctxCache.has(k)) return ctxCache.get(k);
+  let raw = {};
+  try {
+    raw = await spindle.userStorage.getJson(ctxPath(chatId), { fallback: {}, userId });
+  } catch (e) {
+    spindle.log.warn("[Copilot] load chat context settings failed: " + e.message);
+  }
+  const own = raw && CTX_KEYS.some((key) => key in raw) ? onlyCtx(cleanSettings(raw)) : null;
+  ctxCache.set(k, own);
+  return own;
+}
+
+async function saveChatCtx(chatId, userId, own) {
+  ctxCache.set(`${uk(userId)}|${chatId}`, own);
+  try {
+    await spindle.userStorage.setJson(ctxPath(chatId), own || {}, { userId });
+  } catch (e) {
+    spindle.log.warn("[Copilot] save chat context settings failed: " + e.message);
+  }
+}
+
+// The settings as they apply right now: defaults, plus this chat's own context choices.
+async function withChatCtx(settings, active, userId) {
+  if (!active || settings.mode === "general") return settings;
+  return { ...settings, ...(await getChatCtx(active.id, userId)) };
+}
+
+// Hidden messages stay in the list (so message numbers don't shift) but are skipped unless allowed.
+const isHidden = (m) => m.hidden === true || !!(m.extra && m.extra.hidden);
+const readable = (msgs, settings) => (settings.readHidden ? msgs : msgs.filter((m) => !isHidden(m)));
 
 // ---------- per-chat lorebook choices ----------
 async function getLorePrefs(chatId, userId) {
@@ -1541,6 +1588,7 @@ function planLore(blocks, prefs, budgetTokens) {
 async function buildContext(userId, settings, opts = {}) {
   const active = await spindle.chats.getActive(userId);
   const useChat = settings.mode !== "general" && !!active;
+  settings = await withChatCtx(settings, active, userId);
 
   const sections = [
     { id: "system", label: "System prompt", text: settings.systemPrompt.trim() || DEFAULT_SYSTEM },
@@ -1855,9 +1903,10 @@ async function buildContext(userId, settings, opts = {}) {
       const set = new Set(pick.ids);
       chosen = msgs.map((m, i) => ({ m, i })).filter((x) => set.has(String(x.m.id)));
     } else if (settings.ctxCount > 0) {
-      const start = Math.max(0, msgs.length - settings.ctxCount);
-      chosen = msgs.slice(start).map((m, k) => ({ m, i: start + k }));
+      chosen = msgs.map((m, i) => ({ m, i }));
     }
+    if (!settings.readHidden) chosen = chosen.filter((x) => !isHidden(x.m));
+    if (pick.mode !== "manual" && settings.ctxCount > 0) chosen = chosen.slice(-settings.ctxCount);
 
     if (chosen.length) {
       const parts = [];
@@ -1889,6 +1938,8 @@ async function buildContext(userId, settings, opts = {}) {
           tokens: Math.ceil(String(m.content).length / 4),
           preview: String(m.content).replace(/\s+/g, " ").trim().slice(0, 160),
           sel: sel.has(String(m.id)),
+          hidden: isHidden(m),
+          locked: !settings.readHidden && isHidden(m),
         })),
       };
     }
@@ -1905,17 +1956,19 @@ async function buildContext(userId, settings, opts = {}) {
     text: x.text,
   }));
 
-  return { sections, notes, useChat, lore, msgs: msgsInfo, images, imgTokens: imgTokensTotal, cardActive, general: generalInfo };
+  const ctxOwn = useChat && !!(await getChatCtx(active.id, userId));
+
+  return { ctxOwn, sections, notes, useChat, lore, msgs: msgsInfo, images, imgTokens: imgTokensTotal, cardActive, general: generalInfo };
 }
 
 async function sendPreview(userId) {
   const settings = await getSettings(userId);
   const limit = limitCache[uk(userId)] || 60;
-  const { sections, notes, useChat, lore, msgs, imgTokens, general } = await buildContext(userId, settings, {
+  const { ctxOwn, sections, notes, useChat, lore, msgs, imgTokens, general } = await buildContext(userId, settings, {
     withMessages: true,
     limit,
   });
-  spindle.sendToFrontend({ type: "context_preview", sections, notes, useChat, lore, msgs, imgTokens, general }, userId);
+  spindle.sendToFrontend({ type: "context_preview", ctxOwn, sections, notes, useChat, lore, msgs, imgTokens, general }, userId);
 }
 
 spindle.log.info("[Copilot] backend started");
@@ -2017,12 +2070,12 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const id = String(payload.id || "");
         const active = await spindle.chats.getActive(userId);
         if (!id || !active) break;
-        const settings = await getSettings(userId);
+        const settings = await withChatCtx(await getSettings(userId), active, userId);
         const pick = await getPick(active.id, userId);
         let ids = pick.ids;
         if (pick.mode === "auto") {
           const msgs = await readMessages(active.id);
-          ids = settings.ctxCount > 0 ? msgs.slice(-settings.ctxCount).map((m) => String(m.id)) : [];
+          ids = settings.ctxCount > 0 ? readable(msgs, settings).slice(-settings.ctxCount).map((m) => String(m.id)) : [];
         }
         const s = new Set(ids);
         const on = typeof payload.on === "boolean" ? payload.on : !s.has(id);
@@ -3265,11 +3318,41 @@ spindle.onFrontendMessage(async (payload, userId) => {
 
     case "save_settings": {
       const s = cleanSettings(payload.settings);
-      cache[uk(userId)] = s;
+      const chatId = typeof payload.ctxChat === "string" ? payload.ctxChat : "";
+      const prev = cache[uk(userId)] || (await getSettings(userId));
+      let global = s;
+      let own = null;
+      if (chatId && !payload.all) {
+        const had = await getChatCtx(chatId, userId);
+        global = { ...s, ...onlyCtx(prev) };
+        // a chat only gets its own copy once something differs from the defaults
+        if (had || CTX_KEYS.some((k) => s[k] !== prev[k])) own = onlyCtx(s);
+      }
+      cache[uk(userId)] = global;
+      if (chatId && (own || payload.all)) await saveChatCtx(chatId, userId, own);
       try {
-        await spindle.userStorage.setJson("copilot_settings.json", s, { userId });
+        await spindle.userStorage.setJson("copilot_settings.json", global, { userId });
       } catch (e) {
         spindle.log.warn("[Copilot] save settings failed: " + e.message);
+      }
+      break;
+    }
+
+    case "ctx_default":
+    case "ctx_reset": {
+      try {
+        const chatId = String(payload.ctxChat || "");
+        if (!chatId) break;
+        const own = await getChatCtx(chatId, userId);
+        if (payload.type === "ctx_default" && own) {
+          const next = { ...(await getSettings(userId)), ...own };
+          cache[uk(userId)] = next;
+          await spindle.userStorage.setJson("copilot_settings.json", next, { userId });
+        }
+        await saveChatCtx(chatId, userId, null);
+        await sendInit(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] chat context update failed: " + e.message);
       }
       break;
     }
