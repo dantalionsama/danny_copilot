@@ -1,7 +1,7 @@
 const svg = (inner, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 
-const VERSION = "1.8.0";
+const VERSION = "1.7.5";
 const ICONS = {
   tab: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sliders: '<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>',
@@ -304,6 +304,7 @@ const STYLES = `
   .cp-ownctx .cp-dim { flex:1; min-width:150px; white-space:normal; }
   .cp-ownctx .cp-btn { height:24px; padding:0 8px; font-size:11px; }
   .cp-prow.locked { cursor:default; }
+  .cp-changes { margin:4px 0; padding-left:18px; font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
   .cp-act.pinned { color:var(--cp-primary); }
   .cp-act.pinned svg { fill:currentColor; }
 
@@ -596,7 +597,7 @@ function nameFromText(t) {
 }
 
 // ---------- lorebook proposals (blocks Danny writes at the end of a reply) ----------
-const PROP_RE = /<(lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|persona_draft)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+const PROP_RE = /<(lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|preset_change|persona_draft)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
 const DRAFT_FIELDS = ["name", "tags", "creator_notes", "scenario", "first_message", "description", "alternate_greetings"];
 
 function parseDraftBody(body) {
@@ -737,7 +738,7 @@ function parsePersonaBody(body) {
 function parseProposals(text) {
   const blocks = [];
   const src = String(text).replace(
-    /```[a-z]*\s*(<(?:lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|persona_draft)\b[\s\S]*?<\/(?:lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|persona_draft)>)\s*```/gi,
+    /```[a-z]*\s*(<(?:lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|preset_change|persona_draft)\b[\s\S]*?<\/(?:lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|preset_change|persona_draft)>)\s*```/gi,
     "$1",
   );
   const clean = src.replace(PROP_RE, (whole, tagName, attrs, body) => {
@@ -758,6 +759,12 @@ function parseProposals(text) {
       const persona = parsePersonaBody(body);
       if (!persona.name && !persona.description && !persona.addons.length) return whole;
       blocks.push({ kind: "persona", persona });
+      return "";
+    }
+    if (tag === "preset_change") {
+      if (!/^@@(on|off|new|var|set)\b/im.test(body)) return whole;
+      const pm = attrs.match(/preset\s*=\s*["']([^"']*)["']/i);
+      blocks.push({ kind: "pchange", preset: pm ? pm[1].trim() : "", body });
       return "";
     }
     if (tag === "preset_edit") {
@@ -4150,11 +4157,118 @@ export function setup(ctx) {
     return card;
   }
 
+  const plans = new Map(); // previews of pending preset changes
+
+  function buildChangeCard(i, k, block) {
+    const m = history[i];
+    const st = (Array.isArray(m.props) && m.props[k]) || { status: "pending" };
+    const key = `${currentKey}|${i}|${k}|${block.body}`;
+    let done = null;
+    try {
+      done = st.undo ? JSON.parse(st.undo) : null;
+    } catch (e) {
+      done = null;
+    }
+    const plan = plans.get(key);
+    const card = el("div", "cp-card " + st.status);
+    const tag = { approved: "applied", rejected: "rejected", undone: "undone" }[st.status];
+    card.appendChild(el("div", "cp-card-head", tag ? `Preset changes \u00B7 ${tag}` : "Preset changes"));
+    card.appendChild(el("div", "cp-card-title", (done && done.presetName) || (plan && plan.presetName) || block.preset || "Preset"));
+    if (plan && plan.note) card.appendChild(el("div", "cp-card-keys", plan.note));
+
+    const lines = st.status === "approved" && done ? done.lines : plan && plan.ok ? plan.lines : [];
+    if (lines.length) {
+      const ul = el("ul", "cp-changes");
+      for (const line of lines) ul.appendChild(el("li", "", line));
+      card.appendChild(ul);
+    }
+    if (st.status === "pending" && plan && plan.ok) {
+      for (const a of plan.added) {
+        const det = el("details", "cp-adv");
+        det.append(el("summary", "", `Text of \u201C${a.name}\u201D`), plainEl(a.content || "(empty)"));
+        card.appendChild(det);
+      }
+      for (const w of plan.warnings) card.appendChild(el("div", "cp-warn", w));
+    }
+
+    const area = el("div", "cp-card-actions");
+    const err = el("div", "cp-card-err");
+    err.style.display = "none";
+    const fail = (text) => {
+      err.textContent = text;
+      err.style.display = "";
+    };
+
+    if (st.status === "pending") {
+      if (!plan) {
+        card.appendChild(el("div", "cp-dim", "Checking the preset\u2026"));
+        const msgRef = history[i];
+        plans.set(key, { loading: true, warnings: [], added: [], lines: [] });
+        rpc({ type: "preset_plan", preset: block.preset, body: block.body }).then((r) => {
+          plans.set(key, r);
+          if (history[i] === msgRef) renderHistory();
+        });
+      } else if (plan.loading) {
+        card.appendChild(el("div", "cp-dim", "Checking the preset\u2026"));
+      } else if (!plan.ok) {
+        fail("Couldn't check that preset: " + (plan.error || "unknown error"));
+        area.appendChild(textBtn("Try again", false, () => { plans.delete(key); renderHistory(); }));
+      } else if (!plan.lines.length) {
+        card.appendChild(el("div", "cp-dim", "Nothing to change."));
+      }
+      const approve = textBtn("Approve", true, () => {
+        area.style.display = "none";
+        const box = el("div", "cp-confirm");
+        box.appendChild(el("div", "", `Apply to \u201C${plan.presetName}\u201D (affects every chat that uses it), or to a copy and leave the original alone. You can undo either way.`));
+        const row = el("div", "cp-card-actions");
+        const run = async (copy) => {
+          row.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+          const r = await rpc({ type: "preset_change_apply", presetId: plan.presetId, body: block.body, copy });
+          if (r && r.ok) {
+            plans.delete(key);
+            setProp(i, k, { status: "approved", undo: r.undo });
+          } else {
+            row.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+            fail("Couldn't apply: " + ((r && r.error) || "unknown error"));
+          }
+        };
+        row.append(
+          textBtn("Apply to preset", true, () => run(false)),
+          textBtn("Apply to a copy", false, () => run(true)),
+          textBtn("Cancel", false, () => { box.remove(); area.style.display = ""; }),
+        );
+        box.appendChild(row);
+        card.insertBefore(box, err);
+      });
+      approve.disabled = !(plan && plan.ok && plan.lines.length);
+      area.append(approve, textBtn("Reject", false, () => setProp(i, k, { status: "rejected" })));
+    } else if (st.status === "approved" && done) {
+      area.appendChild(el("span", "cp-dim", done.copy ? `Applied to the copy \u201C${done.presetName}\u201D` : "Applied to the preset"));
+      const undo = textBtn("Undo", false, async () => {
+        undo.disabled = true;
+        const r = await rpc({ type: "preset_change_undo", undo: st.undo });
+        if (r && r.ok) {
+          setProp(i, k, { status: "undone" });
+          if (r.kept) flashNote(`Undone, but ${r.kept} thing(s) you changed since were left as they are.`);
+        } else {
+          undo.disabled = false;
+          fail("Couldn't undo: " + ((r && r.error) || "unknown error"));
+        }
+      });
+      area.appendChild(undo);
+    } else {
+      area.appendChild(textBtn("Restore", false, () => { plans.delete(key); setProp(i, k, { status: "pending" }); }));
+    }
+    card.append(area, err);
+    return card;
+  }
+
   function buildCard(i, k, block) {
     if (block.kind === "draft") return buildDraftChip(block);
     if (block.kind === "book") return buildBookChip(block);
     if (block.kind === "persona") return buildPersonaChip(block);
     if (block.kind === "preset") return buildPresetCard(i, k, block);
+    if (block.kind === "pchange") return buildChangeCard(i, k, block);
     if (block.kind === "chat") return buildChatCard(i, k, block);
     const m = history[i];
     const st = (Array.isArray(m.props) && m.props[k]) || { status: "pending" };
@@ -4297,7 +4411,7 @@ export function setup(ctx) {
     if (!currentBubble) return;
     const p = parseProposals(contBase ? joinContinuation(contBase, assistantText) : assistantText);
     let t = p.text;
-    const open = t.search(/<(lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|persona_draft)\b/i);
+    const open = t.search(/<(lorebook_entry|chat_edit|card_draft|lorebook_draft|preset_edit|preset_change|persona_draft)\b/i);
     if (open >= 0) t = t.slice(0, open).trimEnd();
     currentBubble.innerHTML =
       renderMarkdown(t) + (open >= 0 ? '<p class="cp-dim">drafting a proposal…</p>' : "");
@@ -4556,6 +4670,9 @@ export function setup(ctx) {
       case "preset_list":
       case "preset_lookup":
       case "preset_apply":
+      case "preset_plan":
+      case "preset_change_apply":
+      case "preset_change_undo":
       case "persona_list":
       case "attach_info":
       case "book_list": {

@@ -17,6 +17,9 @@ An out-of-character (OOC) assistant for [Lumiverse](https://docs.lumiverse.chat/
 **Context you control**
 - Recent chat messages (slider), or hand-pick exact messages and ranges
 - Character card and persona toggles
+- The message slider, card, persona and lorebook toggles and token budget are remembered per chat, with **Make default** and **Reset** buttons in the context viewer
+- Hidden chat messages are skipped unless you turn on **Read hidden chat messages**
+- Search the lorebook entries in the context viewer, and sort them by original order, A–Z or size
 - Triggered lorebook entries with a token budget, plus per-entry exclude and pin
 - **Context viewer:** see exactly what gets sent, with rough token counts. Defaults, attachments, lorebook and messages sit in collapsible groups, with a bar showing where your tokens go. Add your model's context window in the settings to see how full it is
 - Editable system prompt and reply length (Auto / Short / Medium / Long)
@@ -54,6 +57,7 @@ Pickers are searchable galleries with avatars (personas also show their title). 
 
 **Changes you approve**
 - **Preset edits:** with a preset attached, ask for a change to one of its blocks. You review a diff and choose **Apply to preset** or **Apply to a copy** (it leaves your original untouched), with undo
+- **Preset changes:** with a preset attached, ask for new prompt blocks, blocks turned on or off, or prompt variables added and set. One card lists everything, with **Apply to preset** or **Apply to a copy**, and undo. Locked blocks are left alone and nothing is deleted (undo only removes what that card added)
 - **Lorebook proposals:** ask for a new or updated entry and approve it from a card. Pick the target lorebook (the one attached to the character, or any of yours), with undo
 - **Chat edits:** ask for a fix to a numbered chat message and review a word-level diff before applying. Undo refuses to overwrite anything you've edited since
 

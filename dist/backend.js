@@ -51,7 +51,28 @@ note: one short line on why
 content:
 the complete new text of that block
 </preset_edit>
-Rules: never change anything the writer didn't ask for; keep macros like {{char}}, {{user}} and {{getvar::x}} exactly as they are; give the full replacement text of the block, not a fragment. The writer reviews a diff and approves each change, so only propose edits when asked or when the fix is clear.`;
+Rules: never change anything the writer didn't ask for; keep macros like {{char}}, {{user}} and {{getvar::x}} exactly as they are; give the full replacement text of the block, not a fragment. The writer reviews a diff and approves each change, so only propose edits when asked or when the fix is clear.
+
+PRESET CHANGES: to ADD a prompt block, turn blocks on or off, or add and set prompt variables, use ONE preset_change block per preset instead, and only when the writer asks for it. It holds any mix of these commands:
+<preset_change preset="Preset name">
+@@note one short line on what this does
+@@on #3 Block name
+@@off Other block name
+@@new New block name
+after: #4 Existing block or category name
+role: system
+content:
+full text of the new block, which may use {{var::tone}}
+@@var New block name
+name: tone
+label: Tone
+type: select
+options: Soft=gentle and warm | Sharp=blunt and dry
+default: Soft
+@@set tone
+value: Sharp
+</preset_change>
+after: or before: says where a new block goes. Variable types: text, textarea, number, slider, range, switch, select, multiselect. number, slider and range take min, max, step (a range default is "low,high"); switch takes on or off; select and multiselect take options as Label=text separated by |. Add "in: Block name" under @@set if several blocks share a variable name. You cannot delete blocks, and locked blocks can't be changed. To change the wording of an existing block, use preset_edit.`;
 
 const PERSONA_INTENT_RE = /\b(make|create|write|draft|build|generate)\b[^\n.!?]{0,40}\bpersonas?\b/i;
 
@@ -281,10 +302,19 @@ function cleanProps(raw) {
   const out = raw.slice(0, 10).map((p) => {
     if (!p || typeof p !== "object") return { status: "pending" };
     const o = { status: PROP_STATUS.includes(p.status) ? p.status : "pending" };
-    for (const f of ["action", "bookId", "bookName", "entryId", "chatId", "chatName", "msgId", "msgRole"]) {
+    for (const f of ["action", "bookId", "bookName", "entryId", "chatId", "chatName", "msgId", "msgRole", "presetId", "presetName", "blockId", "blockName"]) {
       if (typeof p[f] === "string") o[f] = p[f].slice(0, 300);
     }
     if (typeof p.before === "string") o.before = p.before.slice(0, 100000);
+    if (typeof p.undo === "string" && p.undo.length < 500000) o.undo = p.undo;
+    if (p.applied && typeof p.applied === "object") {
+      o.applied = {
+        presetId: clip(p.applied.presetId, 300),
+        presetName: clip(p.applied.presetName, 300),
+        copy: p.applied.copy === true,
+        prev: clip(p.applied.prev, 300000),
+      };
+    }
     if (p.prev && typeof p.prev === "object") {
       o.prev = {
         key: strArr(p.prev.key, 200, 300),
@@ -721,6 +751,360 @@ async function presetActiveInfo(presetId, userId) {
   return { states: {}, source: "none" };
 }
 
+// ---------- preset changes: new blocks, toggles, prompt variables ----------
+const VAR_TYPES = ["text", "textarea", "number", "slider", "range", "switch", "select", "multiselect"];
+const newVarId = () => (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+// compares values without caring about the order of object keys
+const stable = (v) => JSON.stringify(v === undefined ? null : v, (_, x) =>
+  x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x);
+const same = (a, b) => stable(a) === stable(b);
+const truthy = (s) => /^(on|true|yes|1|enabled)$/i.test(String(s).trim());
+
+function parsePresetOps(body) {
+  const ops = [];
+  let note = "";
+  let op = null;
+  let inContent = false;
+  for (const line of String(body || "").replace(/\r/g, "").split("\n")) {
+    const head = line.match(/^@@(note|on|off|new|var|set)\b\s*(.*)$/i);
+    if (head) {
+      const kind = head[1].toLowerCase();
+      inContent = false;
+      if (kind === "note") { note = head[2].trim().slice(0, 200); op = null; continue; }
+      op = { kind, ref: head[2].trim(), f: {}, content: [] };
+      ops.push(op);
+      continue;
+    }
+    if (!op) continue;
+    if (inContent) { op.content.push(line); continue; }
+    const m = line.match(/^\s*([a-z]+)\s*:\s?(.*)$/i);
+    if (!m) continue;
+    if (m[1].toLowerCase() === "content") {
+      inContent = true;
+      if (m[2].trim()) op.content.push(m[2]);
+    } else op.f[m[1].toLowerCase()] = m[2].trim();
+  }
+  return { note, ops: ops.slice(0, 30) };
+}
+
+// Finds a block by name or "#3". With any = true, category headers and markers count too.
+function findBlock(list, ref, any) {
+  const m = String(ref || "").trim().match(/^(?:#\s*(\d+))?\s*[:.\-]?\s*(.*)$/);
+  const name = norm(m && m[2]);
+  const pool = any ? list : list.filter((b) => !b.marker);
+  if (name) {
+    const hit = pool.find((b) => norm(b.name) === name) || (any ? pool.find((b) => norm(b.marker) === name) : null);
+    if (hit) return hit;
+  }
+  return m && m[1] ? list.filter((b) => !b.marker && !b.isNew)[Number(m[1]) - 1] || null : null;
+}
+
+function categoryOf(list, block) {
+  for (let i = list.indexOf(block) - 1; i >= 0; i--) if (list[i].marker === "category") return list[i];
+  return null;
+}
+
+function optionId(def, raw) {
+  const o = (def.options || []).find((x) => [x.id, x.label, x.value].some((v) => norm(v) === norm(raw)));
+  if (!o) throw new Error(`“${raw}” isn't an option of ${def.name}.`);
+  return o.id;
+}
+
+function varValue(def, raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  const num = (v, fallback) => {
+    let n = v === "" || v === undefined ? fallback : Number(v);
+    if (!Number.isFinite(n)) throw new Error(`${def.name} needs a number.`);
+    if (def.min !== undefined) n = Math.max(def.min, n);
+    if (def.max !== undefined) n = Math.min(def.max, n);
+    return n;
+  };
+  if (def.type === "number" || def.type === "slider") return num(s, def.min || 0);
+  if (def.type === "range") {
+    const [a, b] = s.split(",").map((x) => x.trim());
+    return [num(a, def.min), num(b, def.max)];
+  }
+  if (def.type === "switch") return truthy(s) ? 1 : 0;
+  if (def.type === "select") return s ? optionId(def, s) : def.options[0].id;
+  if (def.type === "multiselect") return s.split(",").map((x) => x.trim()).filter(Boolean).map((x) => optionId(def, x));
+  return s.slice(0, 20000);
+}
+
+function varDef(f, old) {
+  const name = String(f.name || "").trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+  if (!name) throw new Error("A new variable needs a name.");
+  const type = String(f.type || "text").toLowerCase();
+  if (!VAR_TYPES.includes(type)) throw new Error(`“${type}” isn't a variable type.`);
+  const def = { id: old ? old.id : newVarId(), name, label: clip(f.label || name, 120), type };
+  if (f.description) def.description = clip(f.description, 500);
+  if (type === "number" || type === "slider" || type === "range") {
+    for (const k of ["min", "max", "step"]) if (f[k] !== undefined && Number.isFinite(Number(f[k]))) def[k] = Number(f[k]);
+    if (type !== "number") {
+      if (def.min === undefined) def.min = 0;
+      if (def.max === undefined) def.max = 100;
+    }
+  }
+  if (type === "select" || type === "multiselect") {
+    def.options = String(f.options || "").split("|").map((x) => x.trim()).filter(Boolean).slice(0, 40).map((x) => {
+      const at = x.indexOf("=");
+      const label = (at < 0 ? x : x.slice(0, at)).trim();
+      return { id: newVarId(), label, value: at < 0 ? label : x.slice(at + 1).trim() };
+    });
+    if (!def.options.length) throw new Error(`${name} needs options.`);
+  }
+  def.defaultValue = varValue(def, f.default);
+  return def;
+}
+
+// Works out what a proposal would do to the preset as it is right now. Nothing is written here.
+function planPreset(p, body, info) {
+  const { note, ops } = parsePresetOps(body);
+  const original = Array.isArray(p.prompt_order) ? p.prompt_order : [];
+  const list = original.map((b) => ({ ...b, variables: (b.variables || []).slice() }));
+  const lines = [];
+  const warnings = [];
+  const values = [];
+  const overridden = new Set();
+  const states = (info && info.states) || {};
+  const locked = (b) => b.isLocked || b.sealed;
+  const skip = (msg) => warnings.push(msg);
+
+  const toggle = (b, on) => {
+    if (locked(b)) return skip(`“${b.name}” is locked, so it stays as it is.`);
+    if (states[b.id] !== undefined && states[b.id] !== on) overridden.add(b.name);
+    if (!!b.enabled !== on) {
+      b.enabled = on;
+      if (!b.isNew) lines.push(`Turn ${on ? "on" : "off"} “${b.name}”`);
+    }
+    const cat = categoryOf(list, b);
+    if (on && cat && cat.categoryMode === "radio") {
+      for (let i = list.indexOf(cat) + 1; i < list.length && list[i].marker !== "category"; i++) {
+        const other = list[i];
+        const isOn = states[other.id] !== undefined ? states[other.id] || other.enabled : other.enabled;
+        if (other !== b && !other.marker && isOn) toggle(other, false);
+      }
+    }
+  };
+
+  for (const op of ops) {
+    try {
+      if (op.kind === "new") {
+        const name = clip(op.ref, 200);
+        if (!name) throw new Error("A new prompt needs a name.");
+        if (list.some((b) => !b.marker && norm(b.name) === norm(name))) throw new Error(`“${name}” already exists.`);
+        const anchorRef = op.f.after || op.f.before;
+        const anchor = anchorRef ? findBlock(list, anchorRef, true) : null;
+        if (anchorRef && !anchor) skip(`Couldn't find “${anchorRef}”, so “${name}” goes at the end.`);
+        const at = anchor ? list.indexOf(anchor) + (op.f.after ? 1 : 0) : list.length;
+        const chatAt = list.findIndex((b) => b.marker === "chat_history");
+        const position = ["pre_history", "post_history", "in_history"].includes(op.f.position)
+          ? op.f.position
+          : chatAt >= 0 && at > chatAt ? "post_history" : "pre_history";
+        const block = {
+          id: "new" + list.length,
+          isNew: true,
+          name,
+          content: op.content.join("\n").trim(),
+          role: ["system", "user", "assistant", "user_append", "assistant_append"].includes(op.f.role) ? op.f.role : "system",
+          position,
+          depth: Math.max(0, Math.floor(Number(op.f.depth) || 0)),
+          enabled: false,
+          marker: null,
+          variables: [],
+        };
+        list.splice(at, 0, block);
+        lines.push(`Add “${name}”${anchor ? ` ${op.f.after ? "after" : "before"} “${anchor.name || anchor.marker}”` : " at the end"}${op.f.enabled !== undefined && !truthy(op.f.enabled) ? " (off)" : ""}`);
+        if (op.f.enabled === undefined || truthy(op.f.enabled)) toggle(block, true);
+        continue;
+      }
+      if (op.kind === "on" || op.kind === "off") {
+        const b = findBlock(list, op.ref);
+        if (!b) throw new Error(`Couldn't find the prompt “${op.ref}”.`);
+        toggle(b, op.kind === "on");
+        continue;
+      }
+      if (op.kind === "var") {
+        const b = findBlock(list, op.ref);
+        if (!b) throw new Error(`Couldn't find the prompt “${op.ref}”.`);
+        if (locked(b)) throw new Error(`“${b.name}” is locked, so it stays as it is.`);
+        const i = b.variables.findIndex((v) => v.name === op.f.name);
+        const def = varDef(op.f, i >= 0 ? b.variables[i] : null);
+        if (i >= 0) b.variables[i] = def;
+        else b.variables.push(def);
+        b.varsChanged = true;
+        lines.push(`${i >= 0 ? "Change" : "Add"} the ${def.type} variable “${def.label}” on “${b.name}”`);
+        if (!b.content.includes(def.name)) skip(`“${b.name}” doesn't use {{var::${def.name}}} yet, so the variable won't do anything until its text does.`);
+        continue;
+      }
+      const wanted = norm(op.ref);
+      const home = op.f.in ? findBlock(list, op.f.in) : null;
+      const owners = list.filter((b) => (!home || b === home) && b.variables.some((v) => norm(v.name) === wanted));
+      if (!owners.length) throw new Error(`Couldn't find the variable “${op.ref}”.`);
+      for (const b of owners) {
+        const def = b.variables.find((v) => norm(v.name) === wanted);
+        if (locked(b)) { skip(`“${b.name}” is locked, so ${def.name} stays as it is.`); continue; }
+        const value = varValue(def, op.f.value !== undefined ? op.f.value : op.content.join("\n"));
+        values.push({ blockId: b.id, name: def.name, value });
+        lines.push(`Set “${def.label || def.name}” on “${b.name}” to ${describeVar(def, value)}`);
+      }
+    } catch (e) {
+      skip(e.message);
+    }
+  }
+
+  if (overridden.size) {
+    warnings.push(`A preset profile (${info.source}) sets its own on/off for ${[...overridden].map((n) => `“${n}”`).join(", ")}, so you won't see that change in this chat until you update the profile.`);
+  }
+  if (values.length && info && !["none", "defaults"].includes(info.source)) {
+    warnings.push(`A ${info.source} preset profile is active and its saved variable values may win over these.`);
+  }
+
+  const created = [];
+  const toggled = [];
+  const varBlocks = [];
+  list.forEach((b, index) => {
+    if (b.isNew) {
+      const { isNew, id, varsChanged, ...input } = b;
+      created.push({ tempId: id, index, input });
+      return;
+    }
+    const was = original.find((x) => x.id === b.id);
+    if (!was) return;
+    if (!!was.enabled !== !!b.enabled) toggled.push({ id: b.id, was: !!was.enabled, now: !!b.enabled });
+    if (b.varsChanged) varBlocks.push({ id: b.id, was: was.variables || [], now: b.variables });
+  });
+  const added = list.filter((b) => b.isNew).map((b) => ({ name: b.name, content: b.content }));
+  return { note, lines, warnings, added, created, toggled, varBlocks, values };
+}
+
+async function writeVarValues(presetId, changes, userId) {
+  const p = await spindle.presets.get(presetId, userId);
+  const all = { ...((p.metadata && p.metadata.promptVariables) || {}) };
+  for (const c of changes) {
+    const vals = { ...(all[c.blockId] || {}) };
+    if (c.value === undefined) delete vals[c.name];
+    else vals[c.name] = c.value;
+    all[c.blockId] = vals;
+  }
+  await spindle.presets.update(presetId, { expected_cache_revision: p.cache_revision, metadata: { ...(p.metadata || {}), promptVariables: all } }, userId);
+}
+
+async function applyPlan(target, plan, userId) {
+  const done = { created: [], toggled: [], vars: [], values: [] };
+  const ids = new Map();
+  try {
+    for (const c of plan.created) {
+      const block = await spindle.presets.blocks.create(target.id, c.input, { index: c.index, userId });
+      ids.set(c.tempId, block.id);
+      done.created.push({ id: block.id, name: c.input.name, content: c.input.content });
+    }
+    for (const v of plan.varBlocks) {
+      await spindle.presets.blocks.update(target.id, v.id, { variables: v.now }, userId);
+      done.vars.push(v);
+    }
+    for (const t of plan.toggled) {
+      await spindle.presets.blocks.update(target.id, t.id, { enabled: t.now }, userId);
+      done.toggled.push(t);
+    }
+    if (plan.values.length) {
+      const fresh = await spindle.presets.get(target.id, userId);
+      const saved = (fresh.metadata && fresh.metadata.promptVariables) || {};
+      const changes = plan.values.map((v) => ({ ...v, blockId: ids.get(v.blockId) || v.blockId }));
+      done.values = changes.map((c) => ({ blockId: c.blockId, name: c.name, now: c.value, was: (saved[c.blockId] || {})[c.name] }));
+      await writeVarValues(target.id, changes, userId);
+    }
+  } catch (e) {
+    await undoPlan(target.id, done, userId).catch(() => {});
+    throw e;
+  }
+  return done;
+}
+
+// Puts things back, but leaves alone anything that was changed again afterwards.
+async function undoPlan(presetId, done, userId) {
+  const p = await spindle.presets.get(presetId, userId);
+  if (!p) throw new Error("That preset no longer exists.");
+  const find = (id) => (p.prompt_order || []).find((b) => b.id === id);
+  let kept = 0;
+  const saved = (p.metadata && p.metadata.promptVariables) || {};
+  const restore = [];
+  for (const v of done.values || []) {
+    if (same((saved[v.blockId] || {})[v.name], v.now)) restore.push({ blockId: v.blockId, name: v.name, value: v.was });
+    else kept++;
+  }
+  if (restore.length) await writeVarValues(presetId, restore, userId);
+  for (const t of done.toggled || []) {
+    const b = find(t.id);
+    if (b && !!b.enabled === t.now) await spindle.presets.blocks.update(presetId, t.id, { enabled: t.was }, userId);
+    else kept++;
+  }
+  for (const v of done.vars || []) {
+    const b = find(v.id);
+    if (b && same(b.variables, v.now)) await spindle.presets.blocks.update(presetId, v.id, { variables: v.was }, userId);
+    else kept++;
+  }
+  for (const c of done.created || []) {
+    const b = find(c.id);
+    if (!b) continue;
+    if (String(b.content || "").trim() === c.content) await spindle.presets.blocks.delete(presetId, c.id, userId);
+    else kept++;
+  }
+  return kept;
+}
+
+// The preset a proposal means, among the ones attached to this session.
+async function attachedPreset(want, userId) {
+  const { key } = await resolveKey(userId);
+  const sidx = await getSessions(key, userId);
+  const shelf = await getShelf(userId, key, sidx.active);
+  const cands = [];
+  for (const x of shelf.items) {
+    if (typeof x.src === "string" && x.src.startsWith("preset:")) {
+      const p = await spindle.presets.get(x.src.slice(7), userId);
+      if (p) cands.push(p);
+    }
+  }
+  if (!cands.length) throw new Error("Attach the preset first (paperclip > Preset).");
+  const p = cands.find((c) => norm(c.name) === norm(want)) || (cands.length === 1 ? cands[0] : null);
+  if (!p) throw new Error(`I couldn't tell which attached preset “${want}” is.`);
+  return p;
+}
+
+async function presetCopy(p, userId) {
+  const name = `${p.name} (Copilot edit)`;
+  for (let offset = 0; offset < 1000; offset += 100) {
+    const r = await spindle.presets.list({ limit: 100, offset, userId });
+    const data = (r && r.data) || [];
+    const found = data.find((x) => x.name === name && x.metadata && x.metadata.copilot_copy_of === p.id);
+    if (found) return spindle.presets.get(found.id, userId);
+    if (data.length < 100) break;
+  }
+  return spindle.presets.create(
+    {
+      name,
+      provider: p.provider,
+      engine: p.engine,
+      parameters: p.parameters || {},
+      prompt_order: p.prompt_order || [],
+      prompts: p.prompts || {},
+      metadata: { ...(p.metadata || {}), copilot_copy_of: p.id },
+    },
+    userId,
+  );
+}
+
+// Every block with its state, so toggles can be asked for even when a block's text wasn't attached.
+function presetOutline(p, states) {
+  let n = 0;
+  return (Array.isArray(p.prompt_order) ? p.prompt_order : []).map((b) => {
+    if (b.marker === "category") return `[Category: ${b.name}${b.categoryMode === "radio" ? ", pick one" : ""}]`;
+    if (b.marker) return `[${b.marker}]`;
+    const on = states[b.id] !== undefined ? states[b.id] : b.enabled;
+    const vars = (b.variables || []).map((v) => `${v.name}:${v.type}`).join(", ");
+    return `#${++n} ${b.name || "Untitled"} - ${on ? "on" : "off"}${b.isLocked || b.sealed ? ", locked" : ""}${vars ? ` (variables: ${vars})` : ""}`;
+  }).join("\n");
+}
+
 // what the writer picked in "Configure Prompt Variables" (saved in metadata.promptVariables, keyed by block id)
 function describeVar(v, cur) {
   const opts = Array.isArray(v.options) ? v.options : [];
@@ -762,7 +1146,6 @@ function presetAttachText(p, blocks, info) {
   const states = (info && info.states) || {};
   const effective = (b) => (states[b.id] !== undefined ? states[b.id] : b.enabled);
   const all = Array.isArray(p.prompt_order) ? p.prompt_order : [];
-  const order = all.map((b) => (b.marker === "category" ? `[Category: ${b.name}]` : b.marker ? `[${b.marker}]` : b.name)).join(" > ");
   let params = "";
   try {
     params = JSON.stringify(p.parameters || {});
@@ -779,7 +1162,7 @@ function presetAttachText(p, blocks, info) {
   const varText = vars.length
     ? `\n\nCurrent prompt variable values (what the writer selected in Configure Prompt Variables; blocks refer to these with {{var::NAME}}, so use these values rather than guessing defaults):${profileNote}\n${clip(vars.join("\n"), 20000)}`
     : "";
-  return `Preset: ${p.name}\nBlock order: ${order}\nParameters: ${clip(params, 1500)}${varText}\n\n${parts.join("\n\n")}`;
+  return `Preset: ${p.name}\nAll blocks:\n${clip(presetOutline(p, states), 12000)}\nParameters: ${clip(params, 1500)}${varText}\n\n${parts.join("\n\n")}`;
 }
 const CARD_KEYS = [
   "name", "description", "personality", "scenario", "first_mes", "mes_example", "alternate_greetings",
@@ -3053,6 +3436,57 @@ spindle.onFrontendMessage(async (payload, userId) => {
       } catch (e) {
         spindle.log.warn("[Copilot] preset_apply failed: " + e.message);
         spindle.sendToFrontend({ type: "preset_apply", rid, ok: false, error: e.message || "Couldn't apply that." }, userId);
+      }
+      break;
+    }
+
+    case "preset_plan": {
+      const rid = payload.rid;
+      try {
+        needPresets();
+        const p = await attachedPreset(payload.preset, userId);
+        const plan = planPreset(p, payload.body, await presetActiveInfo(p.id, userId));
+        spindle.sendToFrontend(
+          { type: "preset_plan", rid, ok: true, presetId: p.id, presetName: p.name, note: plan.note, lines: plan.lines, warnings: plan.warnings, added: plan.added },
+          userId,
+        );
+      } catch (e) {
+        spindle.sendToFrontend({ type: "preset_plan", rid, ok: false, error: e.message || "Lookup failed." }, userId);
+      }
+      break;
+    }
+
+    case "preset_change_apply": {
+      const rid = payload.rid;
+      try {
+        needPresets();
+        const p = await spindle.presets.get(String(payload.presetId || ""), userId);
+        if (!p) throw new Error("That preset no longer exists.");
+        const target = payload.copy === true ? await presetCopy(p, userId) : p;
+        const plan = planPreset(target, payload.body, await presetActiveInfo(target.id, userId));
+        if (!plan.lines.length) throw new Error("There's nothing left to change.");
+        const done = await applyPlan(target, plan, userId);
+        spindle.sendToFrontend(
+          { type: "preset_change_apply", rid, ok: true, undo: JSON.stringify({ presetId: target.id, presetName: target.name, copy: target.id !== p.id, lines: plan.lines, done }) },
+          userId,
+        );
+      } catch (e) {
+        spindle.log.warn("[Copilot] preset_change_apply failed: " + e.message);
+        spindle.sendToFrontend({ type: "preset_change_apply", rid, ok: false, error: e.message || "Couldn't apply that." }, userId);
+      }
+      break;
+    }
+
+    case "preset_change_undo": {
+      const rid = payload.rid;
+      try {
+        needPresets();
+        const u = JSON.parse(payload.undo);
+        const kept = await undoPlan(u.presetId, u.done, userId);
+        spindle.sendToFrontend({ type: "preset_change_undo", rid, ok: true, kept }, userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] preset_change_undo failed: " + e.message);
+        spindle.sendToFrontend({ type: "preset_change_undo", rid, ok: false, error: e.message || "Couldn't undo that." }, userId);
       }
       break;
     }
