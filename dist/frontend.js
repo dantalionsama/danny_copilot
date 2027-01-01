@@ -304,6 +304,7 @@ const STYLES = `
   .cp-ownctx .cp-dim { flex:1; min-width:150px; white-space:normal; }
   .cp-ownctx .cp-btn { height:24px; padding:0 8px; font-size:11px; }
   .cp-prow.locked { cursor:default; }
+  .cp-changes-head { margin-top:6px; font-size:12px; font-weight:700; color:var(--cp-muted); }
   .cp-changes { margin:4px 0; padding-left:18px; font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
   .cp-act.pinned { color:var(--cp-primary); }
   .cp-act.pinned svg { fill:currentColor; }
@@ -4178,9 +4179,20 @@ export function setup(ctx) {
 
     const lines = st.status === "approved" && done ? done.lines : plan && plan.ok ? plan.lines : [];
     if (lines.length) {
-      const ul = el("ul", "cp-changes");
-      for (const line of lines) ul.appendChild(el("li", "", line));
-      card.appendChild(ul);
+      // variable lines share one heading per block; everything else comes first
+      const groups = new Map([["", []]]);
+      for (const line of lines) {
+        const name = typeof line === "string" ? "" : String(line.group || "").trim();
+        if (!groups.has(name)) groups.set(name, []);
+        groups.get(name).push(typeof line === "string" ? line : line.text);
+      }
+      for (const [name, items] of groups) {
+        if (!items.length) continue;
+        if (name) card.appendChild(el("div", "cp-changes-head", name));
+        const ul = el("ul", "cp-changes");
+        for (const item of items) ul.appendChild(el("li", "", item));
+        card.appendChild(ul);
+      }
     }
     if (st.status === "pending" && plan && plan.ok) {
       for (const a of plan.added) {
@@ -4537,7 +4549,7 @@ export function setup(ctx) {
     if (!text) return;
     input.value = "";
     input.style.height = "auto";
-    if (ctxOpen) setCtxOpen(false);
+    if (ctxOpen && !(full && fullBoth)) setCtxOpen(false);
     if (history.length === 0) autoNameSession(text);
     const prior = history.slice();
     history.push({ role: "user", content: text });

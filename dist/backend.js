@@ -932,7 +932,7 @@ function planPreset(p, body, info) {
         if (i >= 0) b.variables[i] = def;
         else b.variables.push(def);
         b.varsChanged = true;
-        lines.push(`${i >= 0 ? "Change" : "Add"} the ${def.type} variable “${def.label}” on “${b.name}”`);
+        lines.push({ group: b.name, text: `${i >= 0 ? "Change" : "Add"} the ${def.type} variable “${def.label}”` });
         if (!b.content.includes(def.name)) skip(`“${b.name}” doesn't use {{var::${def.name}}} yet, so the variable won't do anything until its text does.`);
         continue;
       }
@@ -945,7 +945,7 @@ function planPreset(p, body, info) {
         if (locked(b)) { skip(`“${b.name}” is locked, so ${def.name} stays as it is.`); continue; }
         const value = varValue(def, op.f.value !== undefined ? op.f.value : op.content.join("\n"));
         values.push({ blockId: b.id, name: def.name, value });
-        lines.push(`Set “${def.label || def.name}” on “${b.name}” to ${describeVar(def, value)}`);
+        lines.push({ group: b.name, text: `Set “${def.label || def.name}” to ${describeVar(def, value)}` });
       }
     } catch (e) {
       skip(e.message);
