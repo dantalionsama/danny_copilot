@@ -9,6 +9,8 @@ An out-of-character (OOC) assistant for [Lumiverse](https://docs.lumiverse.chat/
 - Fullscreen layout with the context panel on the left, chat in the middle and the drafts on the right. Drag the edges of the side panels to resize them (double-click to reset)
 - Streaming replies with markdown, plus copy, edit, delete, regenerate and continue on any message
 - **Voices:** Default, Danny, Blair and Woinker, each editable. A voice only changes how the assistant talks, never what it writes into your lorebooks or chat
+- **Chat settings:** for each session, choose what it reads (nothing, the open chat, or any card and its lorebook), its own connection, voice, reply length and custom prompts, plus pin, duplicate, export and clear
+- **Cache aware:** preset changes warn you when they will break your prompt cache
 - **Sessions:** several saved conversations per chat, auto-named from your first message
 - **General mode:** use it with no chat open
 - Pick which connection (model) Marginalia uses, separate from your chat

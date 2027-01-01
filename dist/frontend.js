@@ -1,7 +1,7 @@
 const svg = (inner, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 
-const VERSION = "1.7.5";
+const VERSION = "1.7.6";
 const ICONS = {
   tab: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   sliders: '<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>',
@@ -297,6 +297,10 @@ const STYLES = `
   .cp-lrow { display:flex; gap:6px; align-items:center; cursor:pointer; padding:1px 0; }
   .cp-lrow input { accent-color:var(--cp-primary); flex:none; margin:0; }
   .cp-lrow.dim .cp-sec-name { opacity:0.5; }
+  .cp-cs { display:flex; flex-direction:column; gap:10px; padding:12px 14px; overflow-y:auto; }
+  .cp-csrow { display:flex; flex-direction:column; gap:4px; }
+  .cp-csrow select, .cp-csrow input { width:100%; }
+  .cp-cs > .cp-dim { white-space:normal; }
   .cp-loretools { display:flex; gap:6px; margin-bottom:4px; }
   .cp-loretools input { flex:1; min-width:0; }
   .cp-loretools select { flex:none; max-width:45%; }
@@ -1028,7 +1032,10 @@ export function setup(ctx) {
   sessSelect.classList.add("cp-o2", "cp-sess");
   renameInput.classList.add("cp-o2");
   for (const b of [newBtn, renBtn, shareBtn, delBtn]) b.classList.add("cp-o3");
-  sessRow.append(sessSelect, renameInput, newBtn, renBtn, shareBtn, delBtn);
+  const chatBtn = iconBtn(ICONS.sliders, "Chat settings");
+  chatBtn.addEventListener("click", () => openChatSettings());
+  chatBtn.classList.add("cp-o3");
+  sessRow.append(sessSelect, renameInput, newBtn, renBtn, shareBtn, chatBtn, delBtn);
 
   // settings panel
   const setPanel = el("div", "cp-set");
@@ -1225,6 +1232,22 @@ export function setup(ctx) {
   setCard.append(setHead, setPanel);
   setModal.appendChild(setCard);
   document.body.appendChild(setModal);
+
+  // ---------- per-session chat settings ----------
+  const csModal = el("div", "cp-modal");
+  const csCard = el("div", "cp-modal-card");
+  const csHead = el("div", "cp-modal-head");
+  const csClose = iconBtn(ICONS.x, "Close", "cp-act");
+  csHead.append(el("span", "cp-modal-title", "Chat settings"), csClose);
+  const csBody = el("div", "cp-cs");
+  csCard.append(csHead, csBody);
+  csModal.appendChild(csCard);
+  document.body.appendChild(csModal);
+  const closeChatSettings = () => csModal.classList.remove("open");
+  csClose.addEventListener("click", closeChatSettings);
+  csModal.addEventListener("mousedown", (e) => {
+    if (e.target === csModal) closeChatSettings();
+  });
 
   const chatLine = el("div", "cp-dim", "No active chat");
   const log = el("div", "cp-log");
@@ -2918,10 +2941,129 @@ export function setup(ctx) {
   }
 
   // ---------- sessions ----------
+  async function openChatSettings() {
+    const cur = sessions.list.find((x) => x.id === sessions.active);
+    if (!cur) return;
+    await loadCardChoices(false);
+    const cfg = { ...(cur.cfg || {}) };
+    let pin = !!cur.pin;
+    csBody.replaceChildren();
+
+    const field = (label, node) => {
+      const row = el("label", "cp-csrow");
+      row.append(el("span", "cp-slabel", label), node);
+      csBody.appendChild(row);
+      return node;
+    };
+    const select = (options, value) => {
+      const node = el("select", "cp-sel");
+      for (const [v, text] of options) {
+        const o = el("option", "", text);
+        o.value = v;
+        node.appendChild(o);
+      }
+      node.value = value;
+      return node;
+    };
+    const copied = (source) => [...source.options].map((o) => [o.value, o.textContent]);
+
+    const name = el("input", "cp-field");
+    name.value = cur.name;
+    name.maxLength = 60;
+    field("Name", name);
+
+    const readOptions = [["", "Same as the mode selector"], ["general", "Nothing (general chat)"], ["chat", "The open chat"]];
+    const cards = cardChoices.slice();
+    if (cfg.cardId && !cards.some((c) => c.id === cfg.cardId)) cards.push({ id: cfg.cardId, name: cfg.cardName || "Linked card" });
+    for (const c of cards) readOptions.push(["card:" + c.id, "Card: " + c.name]);
+    const reads = field("Reads from", select(readOptions, cfg.reads === "card" ? "card:" + cfg.cardId : cfg.reads || ""));
+    csBody.appendChild(el("div", "cp-dim", "A linked card brings its lorebook too. Your conversation here stays as it is."));
+
+    const usual = (list) => [["", "Usual"], ...list.filter(([v]) => v !== "")];
+    const conn = field("Connection", select(usual(copied(connSelect)), cfg.connectionId || ""));
+    const voice = field("Voice", select([["", "Usual"], ["default", "Default"], ...Object.entries(defaultVoices).filter(([id]) => id !== "default").map(([id, v]) => [id, v.name])], cfg.voice || ""));
+    const len = field("Reply length", select([["", "Usual"], ...copied(lenSelect)], cfg.length || ""));
+
+    const prompts = (settings.customPrompts || []).filter((p) => p.on);
+    const boxes = [];
+    if (prompts.length) {
+      csBody.appendChild(el("div", "cp-slabel", "Custom prompts in this chat"));
+      for (const p of prompts) {
+        const row = el("label", "cp-check");
+        const cb = el("input");
+        cb.type = "checkbox";
+        cb.checked = !(cfg.offPrompts || []).includes(p.id);
+        row.append(cb, el("span", "", p.name || "Untitled"));
+        csBody.appendChild(row);
+        boxes.push([p.id, cb]);
+      }
+    }
+
+    const pinRow = el("label", "cp-check");
+    const pinCb = el("input");
+    pinCb.type = "checkbox";
+    pinCb.checked = pin;
+    pinRow.append(pinCb, el("span", "", "Pin to the top of the list"));
+    csBody.appendChild(pinRow);
+
+    const save = textBtn("Save", true, () => {
+      const v = reads.value;
+      const card = v.startsWith("card:") ? cards.find((c) => "card:" + c.id === v) : null;
+      ctx.sendToBackend({
+        type: "session_cfg",
+        sid: cur.id,
+        name: name.value,
+        pin: pinCb.checked,
+        cfg: {
+          reads: card ? "card" : v,
+          cardId: card ? card.id : "",
+          cardName: card ? card.name : "",
+          connectionId: conn.value,
+          voice: voice.value,
+          length: len.value,
+          offPrompts: boxes.filter(([, cb]) => !cb.checked).map(([id]) => id),
+        },
+      });
+      closeChatSettings();
+    });
+
+    let armed = false;
+    const clear = textBtn("Clear messages", false, () => {
+      if (!armed) {
+        armed = true;
+        clear.textContent = "Click again to clear";
+        return;
+      }
+      ctx.sendToBackend({ type: "session_clear", sid: cur.id });
+      closeChatSettings();
+    });
+    const dupe = textBtn("Duplicate", false, () => {
+      ctx.sendToBackend({ type: "session_duplicate", sid: cur.id });
+      closeChatSettings();
+    });
+    const exp = textBtn("Export", false, () => {
+      const text = history.map((m) => `${m.role === "user" ? "You" : "Marginalia"}:\n${m.content}`).join("\n\n");
+      const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+      const a = el("a");
+      a.href = url;
+      a.download = (cur.name.replace(/[\\/:*?"<>|]+/g, "-") || "chat") + ".txt";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    clear.disabled = dupe.disabled = busy;
+
+    const row = el("div", "cp-card-actions");
+    row.append(save, dupe, exp, clear);
+    csBody.appendChild(row);
+    csModal.classList.add("open");
+  }
+
   function renderSessionSelect() {
     sessSelect.replaceChildren();
     for (const s of sessions.list) {
-      const o = el("option", "", s.name);
+      const o = el("option", "", (s.pin ? "\u{1F4CC} " : "") + s.name);
       o.value = s.id;
       sessSelect.appendChild(o);
     }
@@ -3588,7 +3730,7 @@ export function setup(ctx) {
     const dv = defaultVoices[settings.voice];
     const name = dv ? dv.name : "Marginalia";
     input.placeholder =
-      settings.mode === "general" || !hasChat ? `Ask ${name} anything…` : `Ask ${name} about the roleplay…`;
+      !hasChat ? `Ask ${name} anything…` : `Ask ${name} about the roleplay…`;
   }
 
   function renderVoiceOptions() {
@@ -4620,7 +4762,12 @@ export function setup(ctx) {
               : p.chat
                 ? "Chat: " + p.chat.name
                 : "No active chat, using General";
-        hasChat = !!p.chat;
+        hasChat = !!p.reading;
+        const own = (sessions.list.find((x) => x.id === sessions.active) || {}).cfg || {};
+        if (own.reads === "card") chatLine.textContent = "Linked card: " + own.cardName;
+        else if (own.reads === "general") chatLine.textContent = "General chat (no chat context)";
+        else if (own.reads === "chat" && p.chat) chatLine.textContent = "Chat: " + p.chat.name;
+        updatePlaceholder();
         activeChatId = p.chat ? p.chat.id : null;
         shareBtn.style.display = settings.mode === "chat" && p.hasChar ? "" : "none";
         if (p.defaultVoices) defaultVoices = p.defaultVoices;
@@ -4628,6 +4775,7 @@ export function setup(ctx) {
         syncVoiceUI();
 
         const composite = p.sessionKey + "|" + p.sessionId;
+        if (p.reload) currentKey = "";
         if (composite !== currentKey) {
           if (busy) {
             ctx.sendToBackend({ type: "stop" });
@@ -4778,6 +4926,7 @@ export function setup(ctx) {
     window.removeEventListener("resize", onResize);
     root.remove();
     setModal.remove();
+    csModal.remove();
     pickModal.remove();
     document.removeEventListener("mousedown", onDocDown);
     document.removeEventListener("scroll", onAnyScroll, true);

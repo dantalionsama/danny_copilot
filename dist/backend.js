@@ -72,7 +72,9 @@ default: Soft
 @@set tone
 value: Sharp
 </preset_change>
-after: or before: says where a new block goes. Variable types: text, textarea, number, slider, range, switch, select, multiselect. number, slider and range take min, max, step (a range default is "low,high"); switch takes on or off; select and multiselect take options as Label=text separated by |. Add "in: Block name" under @@set if several blocks share a variable name. You cannot delete blocks, and locked blocks can't be changed. To change the wording of an existing block, use preset_edit.`;
+after: or before: says where a new block goes. Variable types: text, textarea, number, slider, range, switch, select, multiselect. number, slider and range take min, max, step (a range default is "low,high"); switch takes on or off; select and multiselect take options as Label=text separated by |. Add "in: Block name" under @@set if several blocks share a variable name. You cannot delete blocks, and locked blocks can't be changed. To change the wording of an existing block, use preset_edit.
+
+PROMPT CACHING: providers charge less when the start of a prompt is identical from one message to the next. When you write or place prompt blocks: keep stable instructions before the chat history; put anything that changes often after the history (after: the history marker, or position: in_history with a small depth); avoid {{random}}, {{roll}}, {{time}} and {{date}} macros in blocks before the history. Mention it briefly if a change the writer wants would work against this, then do what they choose.`;
 
 const PERSONA_INTENT_RE = /\b(make|create|write|draft|build|generate)\b[^\n.!?]{0,40}\bpersonas?\b/i;
 
@@ -465,7 +467,12 @@ async function getSessions(key, userId) {
   }
   const list = (Array.isArray(raw && raw.list) ? raw.list : [])
     .filter((s) => s && typeof s.id === "string" && san(s.id) && typeof s.name === "string")
-    .map((s) => ({ id: san(s.id), name: s.name.slice(0, 60) || "Session" }))
+    .map((s) => {
+      const o = { id: san(s.id), name: s.name.slice(0, 60) || "Session" };
+      if (s.pin === true) o.pin = true;
+      if (s.cfg) o.cfg = cleanCfg(s.cfg);
+      return o;
+    })
     .slice(0, 100);
   if (!list.length) list.push({ id: "s1", name: "Session 1" });
   const active = list.some((s) => s.id === (raw && raw.active)) ? raw.active : list[0].id;
@@ -482,6 +489,35 @@ async function saveSessions(key, userId, idx) {
     spindle.log.warn("[Copilot] save sessions failed: " + e.message);
   }
 }
+
+// A session's own choices. Empty values mean "same as usual".
+function cleanCfg(c) {
+  const o = {};
+  if (!c || typeof c !== "object") return o;
+  if (["general", "chat", "card"].includes(c.reads)) o.reads = c.reads;
+  if (o.reads === "card") {
+    o.cardId = clip(c.cardId, 100);
+    o.cardName = clip(c.cardName, 200);
+    if (!o.cardId) delete o.reads;
+  }
+  if (typeof c.connectionId === "string" && c.connectionId) o.connectionId = clip(c.connectionId, 100);
+  if (typeof c.voice === "string" && isVoice(c.voice)) o.voice = c.voice;
+  if (["auto", "short", "medium", "long"].includes(c.length)) o.length = c.length;
+  const off = strArr(c.offPrompts, 20, 60);
+  if (off.length) o.offPrompts = off;
+  return o;
+}
+
+async function sessionState(settings, active, userId) {
+  const key = sessionKeyFor(settings, active);
+  const idx = await getSessions(key, userId);
+  const entry = idx.list.find((s) => s.id === idx.active) || {};
+  const cfg = entry.cfg || {};
+  const reading = cfg.reads === "chat" ? !!active : cfg.reads ? false : settings.mode !== "general" && !!active;
+  return { key, sid: idx.active, idx, cfg, reading };
+}
+
+const loreScope = (key, sid) => (key === "general" ? "gen_" + san(sid) : `gen_${san(key)}_${san(sid)}`);
 
 // Copilot sessions live under one key: the chat, the chat's character, or "general".
 function sessionKeyFor(settings, active) {
@@ -527,7 +563,7 @@ function persistGen(userId, gen) {
   return gen.chain;
 }
 
-async function sendInit(userId) {
+async function sendInit(userId, reload) {
   const { settings, active, key } = await resolveKey(userId);
   let charName = "";
   if (settings.mode === "character" && active && active.character_id) {
@@ -538,7 +574,8 @@ async function sendInit(userId) {
       spindle.log.warn("[Copilot] character name failed: " + e.message);
     }
   }
-  const shown = await withChatCtx(settings, active, userId);
+  const st = await sessionState(settings, active, userId);
+  const shown = st.reading ? { ...(await withChatCtx({ ...settings, mode: "chat" }, active, userId)), mode: settings.mode } : settings;
   const connections = await spindle.connections.list(userId);
   const sessions = await getSessions(key, userId);
   let history = await loadHistory(sessPath(key, sessions.active), userId);
@@ -560,6 +597,7 @@ async function sendInit(userId) {
   const dr = await getDraft(userId, key, sessions.active);
   spindle.sendToFrontend({
     type: "init",
+    reload: reload === true,
     connections: connections.map((c) => ({
       id: c.id,
       name: c.name,
@@ -577,7 +615,8 @@ async function sendInit(userId) {
     files: lightFiles(shelf.items),
     draft: lightDraft(dr),
     settings: shown,
-    ctxChat: active && settings.mode !== "general" ? active.id : null,
+    ctxChat: st.reading ? active.id : null,
+    reading: st.reading,
     defaultSystem: DEFAULT_SYSTEM,
     defaultVoices: DEFAULT_VOICES,
   }, userId);
@@ -974,6 +1013,15 @@ function planPreset(p, body, info) {
     if (b.varsChanged) varBlocks.push({ id: b.id, was: was.variables || [], now: b.variables });
   });
   const added = list.filter((b) => b.isNew).map((b) => ({ name: b.name, content: b.content }));
+
+  // cache: anything that differs before the chat history makes the provider rebuild from there
+  const chatAt = list.findIndex((b) => b.marker === "chat_history");
+  const early = (b) => b.position !== "in_history" && (chatAt >= 0 ? list.indexOf(b) < chatAt : b.position !== "post_history");
+  const touched = new Set([...toggled, ...varBlocks, ...values.map((v) => ({ id: v.blockId }))].map((x) => x.id));
+  const hit = list.filter((b) => early(b) && (touched.has(b.id) || (b.isNew && b.enabled)));
+  if (hit.length) warnings.push("Cache: this changes text before your chat history, so the next reply in each chat using this preset rebuilds its cache once.");
+  const shifting = list.filter((b) => b.isNew && b.enabled && early(b) && /\{\{\s*(random|roll|time|date|isotime|isodate|weekday|idle_duration)\b/i.test(b.content));
+  if (shifting.length) warnings.push(`Cache: ${shifting.map((b) => `“${b.name}”`).join(", ")} uses a macro that keeps changing, which would break your cache again and again. Placing it after the chat history avoids that.`);
   return { note, lines, warnings, added, created, toggled, varBlocks, values };
 }
 
@@ -1746,12 +1794,10 @@ async function getGeneralLore(userId, bookIds, scan, all) {
 
 // Which prefs file holds the exclude/pin choices: the chat, or the General session.
 async function loreScopeId(userId) {
-  const { active, key } = await resolveKey(userId);
-  if (key === "general") {
-    const sx = await getSessions("general", userId);
-    return "gen_" + san(sx.active);
-  }
-  return active ? active.id : null;
+  const { settings, active } = await resolveKey(userId);
+  const st = await sessionState(settings, active, userId);
+  if (!st.reading) return loreScope(st.key, st.sid);
+  return active.id;
 }
 
 // ---------- lorebook books and entries (for proposals) ----------
@@ -1970,8 +2016,12 @@ function planLore(blocks, prefs, budgetTokens) {
 // Used by both generation and the Context preview so they can never drift apart.
 async function buildContext(userId, settings, opts = {}) {
   const active = await spindle.chats.getActive(userId);
-  const useChat = settings.mode !== "general" && !!active;
-  settings = await withChatCtx(settings, active, userId);
+  const sess = await sessionState(settings, active, userId);
+  const useChat = sess.reading;
+  const cfg = sess.cfg;
+  if (useChat) settings = await withChatCtx({ ...settings, mode: settings.mode === "general" ? "chat" : settings.mode }, active, userId).then((s) => ({ ...s, mode: settings.mode }));
+  if (cfg.voice) settings = { ...settings, voice: cfg.voice };
+  if (cfg.length) settings = { ...settings, length: cfg.length };
 
   const sections = [
     { id: "system", label: "System prompt", text: settings.systemPrompt.trim() || DEFAULT_SYSTEM },
@@ -2131,7 +2181,7 @@ async function buildContext(userId, settings, opts = {}) {
     if (bookActive) scopes.add("book");
     if (personaActive) scopes.add("persona");
     for (const [i, cp] of (settings.customPrompts || []).entries()) {
-      if (cp.on && cp.text.trim() && scopes.has(cp.scope)) {
+      if (cp.on && cp.text.trim() && scopes.has(cp.scope) && !(cfg.offPrompts || []).includes(cp.id)) {
         sections.push({ id: `custom${i}`, label: `Custom prompt: ${cp.name || "Untitled"}`, text: cp.text.trim() });
       }
     }
@@ -2177,12 +2227,23 @@ async function buildContext(userId, settings, opts = {}) {
       const gb = await getGBooks(userId, gkey, gsx.active);
       const named = [];
       for (const id of gb.ids) named.push({ id, name: await bookNameCached(id, userId) });
-      generalInfo = { books: named, all: gb.all, off: !settings.includeLore };
-      if (settings.includeLore && gb.ids.length) {
+      // a linked card brings its own text and lorebooks along
+      let linkedBooks = [];
+      if (cfg.reads === "card") {
+        const c = await spindle.characters.get(cfg.cardId, userId);
+        if (c) {
+          sections.push({ id: "card", label: `Linked card: ${c.name}`, text: cardBlock(c) });
+          linkedBooks = (Array.isArray(c.world_book_ids) ? c.world_book_ids : []).slice(0, 10);
+        } else notes.push("The linked card no longer exists.");
+      }
+      const bookIds = [...new Set([...gb.ids, ...linkedBooks])];
+      const loreOn = settings.includeLore || linkedBooks.length > 0;
+      generalInfo = { books: named, all: gb.all, off: !loreOn };
+      if (loreOn && bookIds.length) {
         const hist = await loadHistory(sessPath(gkey, gsx.active), userId);
         const scan = [...hist.slice(-6).map((m) => m.content), opts.text || ""].join("\n");
-        const gl = await getGeneralLore(userId, gb.ids, scan, gb.all);
-        const prefs = await getLorePrefs("gen_" + san(gsx.active), userId);
+        const gl = await getGeneralLore(userId, bookIds, scan, gb.all);
+        const prefs = await getLorePrefs(loreScope(gkey, gsx.active), userId);
         loreItems = planLore(gl, prefs, settings.loreBudget);
         const inc = loreItems.filter((x) => x.state === "in" || x.state === "trimmed");
         inc.forEach((x, i) => {
@@ -2203,7 +2264,7 @@ async function buildContext(userId, settings, opts = {}) {
           `Lorebook: ${inc.length} of ${loreItems.length} entries included` +
             (extra.length ? ` (${extra.join(", ")})` : "") + ".",
         );
-      } else if (settings.includeLore) {
+      } else if (loreOn) {
         notes.push("No lorebook attached to this chat yet.");
       }
     } catch (e) {
@@ -2407,7 +2468,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         if (!name || !idx.list.some((s) => s.id === sid)) break;
         await saveSessions(key, userId, {
           active: idx.active,
-          list: idx.list.map((s) => (s.id === sid ? { id: s.id, name } : s)),
+          list: idx.list.map((s) => (s.id === sid ? { ...s, name } : s)),
         });
         await sendInit(userId);
       } catch (e) {
@@ -2437,6 +2498,54 @@ spindle.onFrontendMessage(async (payload, userId) => {
       break;
     }
 
+    case "session_cfg": {
+      try {
+        const { key } = await resolveKey(userId);
+        const idx = await getSessions(key, userId);
+        const sid = String(payload.sid || "");
+        if (!idx.list.some((x) => x.id === sid)) break;
+        const cfg = cleanCfg(payload.cfg);
+        const name = String(payload.name || "").trim().slice(0, 60);
+        const list = idx.list.map((x) => (x.id === sid ? { id: x.id, name: name || x.name, pin: payload.pin === true, cfg } : x));
+        list.sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0));
+        await saveSessions(key, userId, { active: idx.active, list });
+        await sendInit(userId);
+        await sendPreview(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] session_cfg failed: " + e.message);
+      }
+      break;
+    }
+
+    case "session_clear":
+    case "session_duplicate": {
+      try {
+        const { key } = await resolveKey(userId);
+        const idx = await getSessions(key, userId);
+        const sid = String(payload.sid || "");
+        const src = idx.list.find((x) => x.id === sid);
+        if (!src) break;
+        if (payload.type === "session_clear") {
+          await spindle.userStorage.setJson(sessPath(key, sid), [], { userId });
+          await sendInit(userId, true);
+          break;
+        }
+        if (idx.list.length >= 100) break;
+        const nid = "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+        const hist = await loadHistory(sessPath(key, sid), userId);
+        await spindle.userStorage.setJson(sessPath(key, nid), hist, { userId });
+        const shelf = await getShelf(userId, key, sid);
+        if (shelf.items.length) await spindle.userStorage.setJson(filesPath(key, nid), { items: shelf.items }, { userId });
+        const gb = await getGBooks(userId, key, sid);
+        if (gb.ids.length) await saveGBooks(userId, { key, sid: nid, ids: gb.ids.slice(), all: gb.all });
+        await saveSessions(key, userId, { active: nid, list: [...idx.list, { ...src, id: nid, pin: false, name: `${src.name} (copy)`.slice(0, 60) }] });
+        await sendInit(userId);
+      } catch (e) {
+        spindle.log.warn("[Copilot] " + payload.type + " failed: " + e.message);
+      }
+      break;
+    }
+
     case "context_preview": {
       try {
         const lim = Number(payload.msgLimit);
@@ -2453,7 +2562,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
         const id = String(payload.id || "");
         const active = await spindle.chats.getActive(userId);
         if (!id || !active) break;
-        const settings = await withChatCtx(await getSettings(userId), active, userId);
+        const settings = await withChatCtx({ ...(await getSettings(userId)), mode: "chat" }, active, userId);
         const pick = await getPick(active.id, userId);
         let ids = pick.ids;
         if (pick.mode === "auto") {
@@ -3730,10 +3839,10 @@ spindle.onFrontendMessage(async (payload, userId) => {
     case "gbook_detach":
     case "gbook_all": {
       try {
-        const { key } = await resolveKey(userId);
-        if (key !== "general") break;
-        const sx = await getSessions("general", userId);
-        const g = await getGBooks(userId, "general", sx.active);
+        const { settings, active } = await resolveKey(userId);
+        const st = await sessionState(settings, active, userId);
+        if (st.reading) break;
+        const g = await getGBooks(userId, st.key, st.sid);
         const id = String(payload.id || "");
         if (payload.type === "gbook_attach") {
           if (id && !g.ids.includes(id) && g.ids.length < 10) g.ids = [...g.ids, id];
@@ -3849,7 +3958,8 @@ spindle.onFrontendMessage(async (payload, userId) => {
         ];
 
         const input = { type: "quiet", messages, userId, signal: ctl.signal };
-        if (settings.connectionId) input.connection_id = settings.connectionId;
+        const own = (await sessionState(settings, await spindle.chats.getActive(userId), userId)).cfg.connectionId;
+        if (own || settings.connectionId) input.connection_id = own || settings.connectionId;
 
         // track this reply on the server so it survives a refresh or a dropped connection
         const { key: gkey, active: gactive } = await resolveKey(userId);
